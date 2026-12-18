@@ -276,6 +276,8 @@ export interface LocalSettings {
   lastSyncError?: string
   /** 上次同步成功时各集合的远端 ETag，用于跳过未变化的集合下载 */
   syncETags?: Record<string, string>
+  /** 上次同步读取各集合时的本地最大 updatedAt，用于判断本地是否有新改动 */
+  syncVersions?: Record<string, number>
 }
 
 export const DEFAULT_AI_CONFIG: AIConfig = {

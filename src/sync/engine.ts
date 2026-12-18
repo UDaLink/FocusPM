@@ -42,6 +42,8 @@ export interface SyncResult {
   summary: SyncSummary
   /** 各集合最新的远端 ETag，供下次同步判断是否跳过 */
   etags: Record<string, string>
+  /** 本次读取时各集合的本地最大 updatedAt，下次据此判断本地是否有新改动 */
+  versions: Record<string, number>
 }
 
 export async function fetchRemoteMeta(dav: DavTransport): Promise<VaultMeta | null> {
@@ -132,8 +134,9 @@ type CollectionName = (typeof SYNC_COLLECTIONS)[number]
 export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultMeta): Promise<SyncResult> {
   const started = Date.now()
   const settings = await getLocalSettings()
-  const lastSyncAt = settings.lastSyncAt ?? 0
+  // 兼容旧版本：早期只记录 lastSyncAt，没有 per-collection 版本号
   const previousEtags = settings.syncETags ?? {}
+  const previousVersions = settings.syncVersions ?? {}
 
   let downloadedRecords = 0
   let uploadedFiles = 0
@@ -169,10 +172,13 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
   const plans = locals.map(({ collection, rows }) => {
     const fileName = `${collection}.enc`
     const remote = remoteIndex.get(fileName)
-    const unchangedLocally = maxUpdatedAt(rows) <= lastSyncAt
+    const version = maxUpdatedAt(rows)
+    const knownVersion = previousVersions[collection]
+    // 本地记录在这之后没有任何写入，才认为「本地无改动」
+    const unchangedLocally = typeof knownVersion === 'number' && version <= knownVersion
     const unchangedRemotely = Boolean(remote?.etag && previousEtags[collection] === remote.etag)
     const skip = Boolean(remote && unchangedRemotely && unchangedLocally)
-    return { collection, rows, remote, fileName, skip }
+    return { collection, rows, remote, fileName, version, skip }
   })
 
   const downloadPaths = plans
@@ -311,6 +317,9 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
   }
 
   // ---------- 阶段 6：整理 ETag ----------
+  const versions: Record<string, number> = {}
+  for (const plan of plans) versions[plan.collection] = plan.version
+
   const etags: Record<string, string> = {}
   for (const plan of plans) {
     const remoteEtag = plan.remote?.etag
@@ -345,6 +354,7 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
       durationMs: Date.now() - started,
     },
     etags,
+    versions,
   }
 }
 

@@ -79,5 +79,5 @@ export async function clearAllData(): Promise<void> {
 
 /** 清除同步指纹（ETag 与上次同步时间），下次同步会完整比对全部集合 */
 async function resetSyncFingerprint(): Promise<void> {
-  await saveLocalSettings({ lastSyncAt: undefined, syncETags: undefined })
+  await saveLocalSettings({ lastSyncAt: undefined, syncETags: undefined, syncVersions: undefined })
 }

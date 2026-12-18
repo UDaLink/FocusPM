@@ -138,7 +138,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     const dav = await buildDavClient()
     set({ status: 'syncing', error: null })
     try {
-      const { summary, etags } = await syncVault(dav, key, meta)
+      const { summary, etags, versions } = await syncVault(dav, key, meta)
       set({
         status: 'success',
         error: null,
@@ -151,6 +151,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
         lastSyncStatus: 'success',
         lastSyncError: undefined,
         syncETags: etags,
+        syncVersions: versions,
       })
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('focuspm:sync-finished'))

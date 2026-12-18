@@ -94,6 +94,7 @@ async function resetDatabase() {
   await saveLocalSettings({
     lastSyncAt: undefined,
     syncETags: undefined,
+    syncVersions: undefined,
   })
 }
 
@@ -143,7 +144,7 @@ describe('同步引擎（批量往返优化）', () => {
     expect(dav.files.has(`${REMOTE_DATA_DIR}/risks.enc`)).toBe(false)
 
     // 记录 ETag + 上次同步时间后，再做一次无改动同步
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags })
+    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
     dav.calls = { probeDirs: 0, probeDir: 0, getFiles: 0, getFile: 0, putFiles: 0, putFile: 0 }
 
     const second = await syncVault(dav, key, META)
@@ -174,7 +175,7 @@ describe('同步引擎（批量往返优化）', () => {
       deleted: false,
     })
     const first = await syncVault(dav, key, META)
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags })
+    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
     dav.calls = { probeDirs: 0, probeDir: 0, getFiles: 0, getFile: 0, putFiles: 0, putFile: 0 }
 
     const updatedAt = first.summary.at + 10
@@ -188,7 +189,7 @@ describe('同步引擎（批量往返优化）', () => {
 
     // 上传后返回的 ETag 应与云端最新版本一致（用于下次跳过下载）
     expect(third.etags.projects).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/projects.enc`))
-    await saveLocalSettings({ lastSyncAt: third.summary.at, syncETags: third.etags })
+    await saveLocalSettings({ lastSyncAt: third.summary.at, syncETags: third.etags, syncVersions: third.versions })
     const settings = await getLocalSettings()
     expect(settings.syncETags?.projects).toBe(third.etags.projects)
   })
@@ -210,7 +211,7 @@ describe('同步引擎（批量往返优化）', () => {
       deleted: false,
     })
     const first = await syncVault(dav, key, META)
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags })
+    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
 
     // 模拟另一台设备把风险改得更晚，并写入远端
     const { encryptJson } = await import('@/sync/crypto')
