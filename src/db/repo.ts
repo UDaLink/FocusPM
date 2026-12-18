@@ -1,0 +1,367 @@
+import type { Table } from 'dexie'
+import { db } from './db'
+import type {
+  AIConfig,
+  AIConversation,
+  ArchiveItem,
+  Deliverable,
+  Issue,
+  LocalSettings,
+  ManualEvent,
+  Meeting,
+  OperationLog,
+  Person,
+  PersonalTodo,
+  Project,
+  ProjectResource,
+  Retrospective,
+  Risk,
+  ScheduleItem,
+  ScopeNode,
+  Stakeholder,
+  SyncConfig,
+  TeamMember,
+  Template,
+} from '@/types/models'
+import { DEFAULT_AI_CONFIG, DEFAULT_SETTINGS, DEFAULT_SYNC_CONFIG } from '@/types/models'
+import { normalizeText, todayISO, uid } from '@/lib/utils'
+
+export const DATA_CHANGED_EVENT = 'focuspm:data-changed'
+
+export function emitDataChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT))
+  }
+}
+
+export interface CollectionMap {
+  projects: Project
+  scopeNodes: ScopeNode
+  scheduleItems: ScheduleItem
+  teamMembers: TeamMember
+  stakeholders: Stakeholder
+  meetings: Meeting
+  risks: Risk
+  issues: Issue
+  deliverables: Deliverable
+  projectResources: ProjectResource
+  retrospectives: Retrospective
+  people: Person
+  archiveItems: ArchiveItem
+  templates: Template
+  personalTodos: PersonalTodo
+  manualEvents: ManualEvent
+  aiConversations: AIConversation
+  operationLogs: OperationLog
+}
+
+export type CollectionName = keyof CollectionMap
+export type AnyRecord = { id: string; updatedAt: number; deleted?: boolean } & Record<string, any>
+
+export function tableOf<K extends CollectionName>(name: K): Table<CollectionMap[K], string> {
+  return db.table(name) as unknown as Table<CollectionMap[K], string>
+}
+
+/** 项目下的子表（删除项目 / 项目统计用） */
+export const PROJECT_COLLECTIONS = [
+  'scopeNodes',
+  'scheduleItems',
+  'teamMembers',
+  'stakeholders',
+  'meetings',
+  'risks',
+  'issues',
+  'deliverables',
+  'projectResources',
+  'retrospectives',
+] as const satisfies readonly CollectionName[]
+
+export async function createRecord<K extends CollectionName>(
+  collection: K,
+  data: Partial<CollectionMap[K]> & Record<string, any>,
+): Promise<CollectionMap[K]> {
+  const ts = Date.now()
+  const record = {
+    ...data,
+    id: data.id ?? uid(),
+    createdAt: data.createdAt ?? ts,
+    updatedAt: ts,
+    deleted: false,
+  } as CollectionMap[K]
+  await tableOf(collection).put(record)
+  emitDataChanged()
+  return record
+}
+
+export async function updateRecord<K extends CollectionName>(
+  collection: K,
+  id: string,
+  patch: Partial<CollectionMap[K]> & Record<string, any>,
+): Promise<CollectionMap[K]> {
+  const table = tableOf(collection)
+  const existing = await table.get(id)
+  if (!existing) throw new Error(`记录不存在：${collection}/${id}`)
+  const record = {
+    ...existing,
+    ...patch,
+    id,
+    updatedAt: Date.now(),
+  } as CollectionMap[K]
+  await table.put(record)
+  emitDataChanged()
+  return record
+}
+
+export async function deleteRecord<K extends CollectionName>(
+  collection: K,
+  id: string,
+): Promise<void> {
+  const table = tableOf(collection)
+  const existing = await table.get(id)
+  if (!existing) return
+  await table.put({ ...existing, deleted: true, updatedAt: Date.now() })
+  emitDataChanged()
+}
+
+export async function touchProject(projectId: string): Promise<void> {
+  const project = await db.projects.get(projectId)
+  if (!project || project.deleted) return
+  await db.projects.put({ ...project, lastVisitedAt: Date.now() })
+  // 活跃时间变化不需要触发自动同步
+}
+
+export async function deleteProjectCascade(projectId: string): Promise<void> {
+  const ts = Date.now()
+  await db.transaction(
+    'rw',
+    [
+      db.projects,
+      db.scopeNodes,
+      db.scheduleItems,
+      db.teamMembers,
+      db.stakeholders,
+      db.meetings,
+      db.risks,
+      db.issues,
+      db.deliverables,
+      db.projectResources,
+      db.retrospectives,
+    ],
+    async () => {
+      const project = await db.projects.get(projectId)
+      if (project) await db.projects.put({ ...project, deleted: true, updatedAt: ts })
+      for (const name of PROJECT_COLLECTIONS) {
+        const table = db.table(name)
+        const rows = (await table.where('projectId').equals(projectId).toArray()) as AnyRecord[]
+        const live = rows.filter((row) => !row.deleted)
+        if (live.length) {
+          await table.bulkPut(live.map((row) => ({ ...row, deleted: true, updatedAt: ts })))
+        }
+      }
+    },
+  )
+  emitDataChanged()
+}
+
+/* ------------------------------- 人员联动 ------------------------------- */
+
+export interface PersonInput {
+  name: string
+  organization?: string
+  title?: string
+  phone?: string
+  email?: string
+  note?: string
+}
+
+export function findDuplicatePerson(
+  people: Person[],
+  input: PersonInput,
+): Person | undefined {
+  const name = normalizeText(input.name)
+  if (!name) return undefined
+  const phone = normalizeText(input.phone)
+  const email = normalizeText(input.email)
+  const org = normalizeText(input.organization)
+  return people.find((person) => {
+    if (person.deleted || normalizeText(person.name) !== name) return false
+    if (phone && normalizeText(person.phone) === phone) return true
+    if (email && normalizeText(person.email) === email) return true
+    if (org && normalizeText(person.organization) === org) return true
+    return false
+  })
+}
+
+/** 项目内新建人员：若全局已存在同名且单位/电话/邮箱一致的人则复用，避免重复 */
+export async function findOrCreatePerson(input: PersonInput): Promise<Person> {
+  const people = (await db.people.toArray()).filter((p) => !p.deleted)
+  const duplicate = findDuplicatePerson(people, input)
+  if (duplicate) return duplicate
+  return createRecord('people', {
+    name: input.name.trim(),
+    organization: input.organization?.trim() ?? '',
+    title: input.title?.trim() ?? '',
+    phone: input.phone?.trim() ?? '',
+    email: input.email?.trim() ?? '',
+    note: input.note?.trim() ?? '',
+  })
+}
+
+export async function deletePersonCascade(personId: string): Promise<void> {
+  const ts = Date.now()
+  await db.transaction('rw', [db.people, db.teamMembers, db.stakeholders], async () => {
+    const person = await db.people.get(personId)
+    if (person) await db.people.put({ ...person, deleted: true, updatedAt: ts })
+    const liveTeam = (await db.teamMembers.where('personId').equals(personId).toArray()).filter(
+      (row) => !row.deleted,
+    )
+    if (liveTeam.length) {
+      await db.teamMembers.bulkPut(liveTeam.map((row) => ({ ...row, deleted: true, updatedAt: ts })))
+    }
+    const liveStakeholders = (
+      await db.stakeholders.where('personId').equals(personId).toArray()
+    ).filter((row) => !row.deleted)
+    if (liveStakeholders.length) {
+      await db.stakeholders.bulkPut(
+        liveStakeholders.map((row) => ({ ...row, deleted: true, updatedAt: ts })),
+      )
+    }
+  })
+  emitDataChanged()
+}
+
+/* ------------------------------- 本地设置 ------------------------------- */
+
+export async function getLocalSettings(): Promise<LocalSettings> {
+  const stored = await db.localSettings.get('app')
+  if (!stored) return { ...DEFAULT_SETTINGS }
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+    ai: { ...DEFAULT_AI_CONFIG, ...(stored.ai ?? {}) },
+    sync: { ...DEFAULT_SYNC_CONFIG, ...(stored.sync ?? {}) },
+  }
+}
+
+export async function saveLocalSettings(
+  patch: Partial<Omit<LocalSettings, 'ai' | 'sync'>> & {
+    ai?: Partial<AIConfig>
+    sync?: Partial<SyncConfig>
+  },
+): Promise<LocalSettings> {
+  const current = await getLocalSettings()
+  const next: LocalSettings = {
+    ...current,
+    ...patch,
+    key: 'app',
+    ai: { ...current.ai, ...(patch.ai ?? {}) },
+    sync: { ...current.sync, ...(patch.sync ?? {}) },
+  }
+  await db.localSettings.put(next)
+  return next
+}
+
+/* ------------------------------- 初始模板 ------------------------------- */
+
+export const DEFAULT_TEMPLATES: Array<Pick<Template, 'name' | 'category' | 'content'>> = [
+  {
+    name: '标准会议纪要',
+    category: 'meeting',
+    content: `## 会议主题
+
+## 会议时间
+
+## 参会人
+
+## 会议纪要
+1.
+2.
+
+## 待办事项
+- [ ] 事项内容｜负责人｜截止日期
+`,
+  },
+  {
+    name: '项目复盘四问',
+    category: 'retrospective',
+    content: `## 做得好的地方
+-
+
+## 踩坑与不足
+-
+
+## 改进措施
+-
+
+## 可复用经验
+-
+`,
+  },
+  {
+    name: '交付物验收清单',
+    category: 'acceptance',
+    content: `## 验收范围
+
+## 验收检查项
+- [ ] 功能完整性符合需求范围
+- [ ] 文档齐全（部署文档 / 操作手册 / 接口文档）
+- [ ] 关键流程演示通过
+- [ ] 遗留问题与风险已确认
+- [ ] 客户/相关方签字确认
+
+## 验收结论
+- 通过 / 有条件通过 / 不通过
+`,
+  },
+  {
+    name: '风险登记表',
+    category: 'risk',
+    content: `| 风险描述 | 影响等级 | 应对措施 | 负责人 | 状态 |
+| --- | --- | --- | --- | --- |
+|  | 高/中/低 |  |  | 开放 |
+`,
+  },
+]
+
+export async function ensureSeeded(): Promise<void> {
+  const settings = await getLocalSettings()
+  if (!settings.seeded) {
+    const existing = await db.templates.count()
+    if (existing === 0) {
+      const ts = Date.now()
+      await db.templates.bulkPut(
+        DEFAULT_TEMPLATES.map((tpl, index) => ({
+          ...tpl,
+          id: uid(),
+          createdAt: ts + index,
+          updatedAt: ts + index,
+          deleted: false,
+        })),
+      )
+    }
+    await saveLocalSettings({ seeded: true })
+  }
+}
+
+/** 手动待办辅助：新增一条手动待办 */
+export async function addManualTodo(title: string, dueDate = '', priority: PersonalTodo['priority'] = 'medium') {
+  return createRecord('personalTodos', {
+    title: title.trim(),
+    done: false,
+    dueDate,
+    priority,
+    note: '',
+  })
+}
+
+/** 生成项目默认日期范围 */
+export function defaultProjectDates(): { startDate: string; endDate: string } {
+  const start = todayISO()
+  const endDate = new Date()
+  endDate.setDate(endDate.getDate() + 30)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return {
+    startDate: start,
+    endDate: `${endDate.getFullYear()}-${pad(endDate.getMonth() + 1)}-${pad(endDate.getDate())}`,
+  }
+}

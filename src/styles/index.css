@@ -1,0 +1,162 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --animate-slide-in: slide-in 0.18s ease-out;
+  --animate-fade-in: fade-in 0.15s ease-out;
+  --animate-scale-in: scale-in 0.14s ease-out;
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-white font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: theme('colors.slate.300') transparent;
+  }
+
+  .dark * {
+    scrollbar-color: theme('colors.slate.700') transparent;
+  }
+
+  ::selection {
+    @apply bg-blue-100 text-blue-900 dark:bg-blue-900/60 dark:text-blue-50;
+  }
+
+  input[type='date'],
+  input[type='time'],
+  input[type='datetime-local'] {
+    color-scheme: light;
+  }
+
+  .dark input[type='date'],
+  .dark input[type='time'],
+  .dark input[type='datetime-local'] {
+    color-scheme: dark;
+  }
+}
+
+@layer components {
+  .md-content {
+    @apply text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-200;
+  }
+  .md-content h1 {
+    @apply mt-3 mb-1.5 text-base font-semibold text-slate-900 dark:text-slate-50;
+  }
+  .md-content h2 {
+    @apply mt-3 mb-1.5 text-[15px] font-semibold text-slate-900 dark:text-slate-50;
+  }
+  .md-content h3 {
+    @apply mt-2.5 mb-1 text-sm font-semibold text-slate-900 dark:text-slate-50;
+  }
+  .md-content p {
+    @apply my-1.5;
+  }
+  .md-content ul {
+    @apply my-1.5 list-disc space-y-0.5 pl-5;
+  }
+  .md-content ol {
+    @apply my-1.5 list-decimal space-y-0.5 pl-5;
+  }
+  .md-content code {
+    @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px] text-slate-800 dark:bg-slate-800 dark:text-slate-100;
+  }
+  .md-content pre {
+    @apply my-2 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100 dark:bg-slate-900;
+  }
+  .md-content pre code {
+    @apply bg-transparent p-0 text-inherit;
+  }
+  .md-content a {
+    @apply text-blue-600 underline underline-offset-2 dark:text-blue-400;
+  }
+  .md-content blockquote {
+    @apply my-2 border-l-2 border-slate-300 pl-3 text-slate-500 dark:border-slate-600 dark:text-slate-400;
+  }
+  .md-content table {
+    @apply my-2 w-full border-collapse text-xs;
+  }
+  .md-content th,
+  .md-content td {
+    @apply border border-slate-200 px-2 py-1 text-left dark:border-slate-700;
+  }
+  .md-content th {
+    @apply bg-slate-50 font-medium dark:bg-slate-800;
+  }
+  .md-content hr {
+    @apply my-3 border-slate-200 dark:border-slate-700;
+  }
+}
+
+/* React Flow 视觉微调 */
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__node {
+  font-family: inherit;
+}
+.react-flow__controls {
+  @apply overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900;
+}
+.react-flow__controls-button {
+  @apply border-b-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-b-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800;
+  width: 28px;
+  height: 28px;
+}
+.react-flow__controls-button svg {
+  fill: currentColor;
+  max-width: 12px;
+  max-height: 12px;
+}
+.react-flow__edge-path {
+  stroke: #94a3b8;
+  stroke-width: 1.5;
+}
+.dark .react-flow__edge-path {
+  stroke: #475569;
+}

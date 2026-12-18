@@ -1,0 +1,367 @@
+/** 全局枚举与基础类型 */
+
+export type Priority = 'high' | 'medium' | 'low'
+export type ProjectStatus = 'active' | 'completed' | 'paused'
+export type ScopeStatus = 'todo' | 'doing' | 'done'
+export type PlanType = 'milestone' | 'project' | 'dev'
+export type ScheduleStatus = 'todo' | 'doing' | 'done'
+export type ActionStatus = 'todo' | 'doing' | 'done'
+export type RiskImpact = 'high' | 'medium' | 'low'
+export type RiskStatus = 'open' | 'mitigating' | 'closed'
+export type IssueStatus = 'open' | 'in_progress' | 'resolved' | 'closed'
+export type DeliverableStatus = 'todo' | 'doing' | 'accepting' | 'accepted'
+export type ResourceType = 'account' | 'link' | 'note'
+export type StakeholderType = 'client' | 'supplier' | 'partner' | 'other'
+export type TemplateCategory = 'meeting' | 'retrospective' | 'acceptance' | 'risk' | 'other'
+
+/** 所有参与同步的记录都带有的元字段；deleted 为软删除墓碑 */
+export interface SyncRecord {
+  id: string
+  createdAt: number
+  updatedAt: number
+  deleted?: boolean
+}
+
+export interface Project extends SyncRecord {
+  name: string
+  description: string
+  status: ProjectStatus
+  startDate: string
+  endDate: string
+  pinned?: boolean
+  lastVisitedAt?: number
+}
+
+export interface ScopeNode extends SyncRecord {
+  projectId: string
+  parentId: string | null
+  order: number
+  name: string
+  description: string
+  priority: Priority
+  status: ScopeStatus
+  ownerId: string | null
+  deliverableId: string | null
+}
+
+export interface ScheduleItem extends SyncRecord {
+  projectId: string
+  planType: PlanType
+  parentId: string | null
+  order: number
+  name: string
+  startDate: string
+  endDate: string
+  status: ScheduleStatus
+  progress: number
+  ownerId: string | null
+  dependencies: string[]
+  /** 跨清单弱关联：项目计划任务 → 里程碑；开发计划任务 → 项目计划任务 */
+  linkId: string | null
+}
+
+export interface TeamMember extends SyncRecord {
+  projectId: string
+  personId: string
+  role: string
+  duty: string
+  note: string
+}
+
+export interface Stakeholder extends SyncRecord {
+  projectId: string
+  personId: string
+  identity: StakeholderType
+  matters: string
+  notes: string
+}
+
+export interface MeetingActionItem {
+  id: string
+  content: string
+  ownerId: string | null
+  dueDate: string
+  status: ActionStatus
+  note: string
+}
+
+export interface Meeting extends SyncRecord {
+  projectId: string
+  title: string
+  date: string
+  attendeeIds: string[]
+  minutes: string
+  actionItems: MeetingActionItem[]
+}
+
+export interface Risk extends SyncRecord {
+  projectId: string
+  description: string
+  impact: RiskImpact
+  measure: string
+  status: RiskStatus
+  ownerId: string | null
+  dueDate: string
+}
+
+export interface Issue extends SyncRecord {
+  projectId: string
+  description: string
+  ownerId: string | null
+  dueDate: string
+  solution: string
+  status: IssueStatus
+}
+
+export interface Deliverable extends SyncRecord {
+  projectId: string
+  name: string
+  stage: string
+  acceptanceCriteria: string
+  plannedDate: string
+  actualDate: string
+  status: DeliverableStatus
+  resourceId: string | null
+}
+
+export interface ProjectResource extends SyncRecord {
+  projectId: string
+  type: ResourceType
+  name: string
+  username: string
+  password: string
+  url: string
+  note: string
+  deliverableId: string | null
+}
+
+export interface Retrospective extends SyncRecord {
+  projectId: string
+  good: string
+  bad: string
+  improvements: string
+  reusable: string
+}
+
+export interface Person extends SyncRecord {
+  name: string
+  organization: string
+  title: string
+  phone: string
+  email: string
+  note: string
+}
+
+export interface ArchiveItem extends SyncRecord {
+  projectId: string | null
+  type: 'file' | 'link'
+  name: string
+  link: string
+  note: string
+  tags: string[]
+  fileName: string
+  fileMime: string
+  fileSize: number
+}
+
+export interface FileBlob {
+  id: string
+  blob: Blob
+  updatedAt: number
+}
+
+export interface Template extends SyncRecord {
+  name: string
+  category: TemplateCategory
+  content: string
+}
+
+export interface PersonalTodo extends SyncRecord {
+  title: string
+  done: boolean
+  dueDate: string
+  priority: Priority
+  note: string
+}
+
+export interface ManualEvent extends SyncRecord {
+  title: string
+  date: string
+  startTime: string
+  endTime: string
+  note: string
+}
+
+/* ------------------------------- AI 相关类型 ------------------------------- */
+
+export interface ChangeItem {
+  id: string
+  kind: 'create' | 'update' | 'delete'
+  collection: SyncCollection
+  recordId: string
+  label: string
+  before?: Record<string, unknown> | null
+  after?: Record<string, unknown> | null
+  selected: boolean
+}
+
+export interface ChangeSet {
+  id: string
+  summary: string
+  items: ChangeItem[]
+  status: 'pending' | 'applied' | 'discarded' | 'undone'
+  logId?: string
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: number
+  attachments?: { name: string; kind: string }[]
+  changeSet?: ChangeSet
+  error?: string
+}
+
+export interface AIConversation extends SyncRecord {
+  title: string
+  messages: ChatMessage[]
+}
+
+export interface OperationChange {
+  collection: SyncCollection
+  recordId: string
+  kind: 'create' | 'update' | 'delete'
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+}
+
+export interface OperationLog extends SyncRecord {
+  source: 'ai'
+  summary: string
+  changes: OperationChange[]
+  undone: boolean
+  undoneAt?: number
+}
+
+/* ------------------------------- 本地设置类型 ------------------------------- */
+
+export interface AIConfig {
+  baseUrl: string
+  apiKey: string
+  chatModel: string
+  visionModel: string
+}
+
+export interface SyncConfig {
+  davUrl: string
+  username: string
+  appPassword: string
+  rememberKey: boolean
+  autoSync: boolean
+}
+
+export interface LocalSettings {
+  key: 'app'
+  ai: AIConfig
+  sync: SyncConfig
+  /** 仅当开启“记住此设备”时保存，用于免输入同步口令 */
+  syncKeyBase64?: string
+  syncSalt?: string
+  syncKdfIterations?: number
+  theme: 'light' | 'dark' | 'system'
+  seeded?: boolean
+  lastSyncAt?: number
+  lastSyncStatus?: 'success' | 'error' | 'syncing'
+  lastSyncError?: string
+}
+
+export const DEFAULT_AI_CONFIG: AIConfig = {
+  baseUrl: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  chatModel: 'deepseek-chat',
+  visionModel: '',
+}
+
+export const DEFAULT_SYNC_CONFIG: SyncConfig = {
+  davUrl: 'https://dav.jianguoyun.com/dav/',
+  username: '',
+  appPassword: '',
+  rememberKey: false,
+  autoSync: true,
+}
+
+export const DEFAULT_SETTINGS: LocalSettings = {
+  key: 'app',
+  ai: DEFAULT_AI_CONFIG,
+  sync: DEFAULT_SYNC_CONFIG,
+  theme: 'system',
+}
+
+/* ----------------------------- 可同步集合定义 ----------------------------- */
+
+export const SYNC_COLLECTIONS = [
+  'projects',
+  'scopeNodes',
+  'scheduleItems',
+  'teamMembers',
+  'stakeholders',
+  'meetings',
+  'risks',
+  'issues',
+  'deliverables',
+  'projectResources',
+  'retrospectives',
+  'people',
+  'archiveItems',
+  'templates',
+  'personalTodos',
+  'manualEvents',
+  'aiConversations',
+  'operationLogs',
+] as const
+
+export type SyncCollection = (typeof SYNC_COLLECTIONS)[number]
+
+export const COLLECTION_LABELS: Record<SyncCollection, string> = {
+  projects: '项目',
+  scopeNodes: '范围节点',
+  scheduleItems: '进度任务',
+  teamMembers: '团队成员',
+  stakeholders: '相关方',
+  meetings: '会议',
+  risks: '风险',
+  issues: '问题',
+  deliverables: '交付物',
+  projectResources: '项目资料',
+  retrospectives: '项目复盘',
+  people: '人员',
+  archiveItems: '归档资料',
+  templates: '模板',
+  personalTodos: '个人待办',
+  manualEvents: '手动日程',
+  aiConversations: 'AI 对话',
+  operationLogs: '操作日志',
+}
+
+/** 实体中文标签（用于 AI 工具与界面文案） */
+export const COLLECTION_ENTITY_LABELS: Record<SyncCollection, string> = {
+  projects: '项目',
+  scopeNodes: '范围节点',
+  scheduleItems: '进度任务',
+  teamMembers: '团队成员',
+  stakeholders: '相关方',
+  meetings: '会议',
+  risks: '风险',
+  issues: '问题',
+  deliverables: '交付物',
+  projectResources: '项目资料',
+  retrospectives: '项目复盘',
+  people: '人员',
+  archiveItems: '归档资料',
+  templates: '模板',
+  personalTodos: '个人待办',
+  manualEvents: '手动日程',
+  aiConversations: 'AI 对话',
+  operationLogs: '操作日志',
+}
