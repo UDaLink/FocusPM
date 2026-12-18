@@ -1,0 +1,24 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dev-dist/
+.wrangler/
+*.tsbuildinfo
+
+# test output
+coverage/
+playwright-report/
+test-results/
+
+# local env & secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# editor / os
+.DS_Store
+.idea/
+.vscode/
