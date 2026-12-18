@@ -104,9 +104,20 @@ export class DavClient {
     throw await this.errorFrom(response, `创建目录 ${path}`)
   }
 
+  /** 部分 WebDAV 服务（如坚果云）在父目录不存在时返回 409 AncestorsNotFound，而非 404 */
+  private async isMissingAncestors(response: Response): Promise<boolean> {
+    try {
+      const text = await response.text()
+      return !text || /AncestorsNotFound/i.test(text)
+    } catch {
+      return true
+    }
+  }
+
   async getFile(path: string): Promise<Uint8Array | null> {
     const response = await this.send('GET', this.resolve(path))
     if (response.status === 404) return null
+    if (response.status === 409 && (await this.isMissingAncestors(response))) return null
     if (!response.ok) throw await this.errorFrom(response, `下载 ${path}`)
     return new Uint8Array(await response.arrayBuffer())
   }
@@ -134,6 +145,7 @@ export class DavClient {
       body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>`,
     })
     if (response.status === 404) return []
+    if (response.status === 409 && (await this.isMissingAncestors(response))) return []
     if (!response.ok && response.status !== 207) throw await this.errorFrom(response, `列目录 ${path}`)
     const xml = await response.text()
     const parser = new DOMParser()
