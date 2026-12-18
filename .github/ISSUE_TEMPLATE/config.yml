@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题私下报告
+    url: https://github.com/UDaLink/FocusPM/security/advisories/new
+    about: 请不要公开提交安全漏洞，通过 GitHub Security Advisories 私密反馈

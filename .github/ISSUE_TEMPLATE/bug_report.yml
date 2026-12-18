@@ -1,0 +1,55 @@
+name: 问题报告 / Bug report
+description: 报告一个可复现的缺陷或异常行为
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索是否已有相同问题。安全漏洞请勿在此公开，按 SECURITY.md 私下反馈。
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么问题，以及你期望的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 看到 …
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 操作系统、浏览器及版本、设备类型（桌面 / 移动端）、是否为部署后的版本或本地开发
+      placeholder: 例如 macOS 15 / Chrome 131 / 本地开发
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 个人工作台
+        - 项目中心
+        - 人员管理
+        - 资料管理（归档库 / 模板库）
+        - 系统管理
+        - AI 助手
+        - 云同步 / 数据备份
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 截图或控制台日志
+      description: 如方便，请粘贴截图或浏览器控制台报错信息（请勿包含 API Key、密码等敏感信息）。
+    validations:
+      required: false
