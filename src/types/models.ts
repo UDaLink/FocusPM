@@ -278,6 +278,8 @@ export interface LocalSettings {
   syncETags?: Record<string, string>
   /** 上次同步读取各集合时的本地最大 updatedAt，用于判断本地是否有新改动 */
   syncVersions?: Record<string, number>
+  /** 服务端是否支持 If-Match 条件写入（首次同步探测一次），支持时本机改动可 1 次往返完成同步 */
+  syncIfMatch?: boolean
 }
 
 export const DEFAULT_AI_CONFIG: AIConfig = {

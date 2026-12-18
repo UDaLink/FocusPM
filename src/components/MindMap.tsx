@@ -236,7 +236,6 @@ interface CanvasProps {
   onAddChild?: (parentId: string) => void
   onToggleCollapse?: (id: string) => void
   collapsedIds: Set<string>
-  height: number | string
 }
 
 function MindMapCanvas({
@@ -247,7 +246,6 @@ function MindMapCanvas({
   onAddChild,
   onToggleCollapse,
   collapsedIds,
-  height,
 }: CanvasProps) {
   const { fitView } = useReactFlow()
   const fitTimer = useRef<number | null>(null)
@@ -397,7 +395,7 @@ function MindMapCanvas({
       zoomOnPinch
       zoomOnDoubleClick
       proOptions={{ hideAttribution: true }}
-      style={{ width: '100%', height }}
+      style={{ width: '100%', height: '100%' }}
     >
       <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--mm-grid, #cbd5e1)" />
       <Controls showInteractive={false} className="!shadow-sm" />
@@ -462,7 +460,10 @@ export function MindMap({
   }
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40">
+    <div
+      className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/40"
+      style={{ height }}
+    >
       <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
         <Button variant="secondary" size="sm" onClick={() => setCollapsedIds(new Set())}>
           展开全部
@@ -496,7 +497,6 @@ export function MindMap({
         onAddChild={onAddChild}
         onToggleCollapse={toggleCollapse}
         collapsedIds={collapsedIds}
-        height={height}
       />
     </div>
   )

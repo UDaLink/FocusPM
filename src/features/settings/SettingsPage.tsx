@@ -335,7 +335,7 @@ export default function SettingsPage() {
   const counts = lastSummary
     ? `上传变更 ${lastSummary.uploadedRecords} 条，下载变更 ${lastSummary.downloadedRecords} 条，文件上传 ${lastSummary.uploadedFiles} / 下载 ${lastSummary.downloadedFiles}，耗时 ${(lastSummary.durationMs / 1000).toFixed(1)}s${
         lastSummary.skippedCollections > 0 ? `（跳过 ${lastSummary.skippedCollections} 个未变化集合）` : ''
-      }`
+      }${lastSummary.accelerated ? ' · 本机服务加速' : ''}`
     : ''
 
   return (
@@ -448,7 +448,7 @@ export default function SettingsPage() {
                 WebDAV 云同步（坚果云）
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                数据经端到端加密后存入你的 WebDAV 目录 <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">FocusPM/</code>，云端只保存密文；同步口令与 WebDAV 凭证只保存在本机。坚果云 WebDAV 不支持浏览器跨域访问，已通过同源 Serverless 代理转发。
+                数据经端到端加密后存入你的 WebDAV 目录 <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">FocusPM/</code>，云端只保存密文；同步口令与 WebDAV 凭证只保存在本机。坚果云 WebDAV 不支持浏览器跨域访问，由 Serverless 代理转发；在运行了 FocusPM 本机服务（127.0.0.1:8788）的电脑上，线上版会自动改走本机服务直连坚果云以加速同步。
               </p>
             </div>
             <div className="space-y-3">
@@ -496,7 +496,7 @@ export default function SettingsPage() {
                     onChange={(checked) => setSyncForm({ ...syncForm, autoSync: checked })}
                     label="自动同步"
                   />
-                  自动同步（变更停止约 5 秒后自动上传/拉取）
+                  自动同步（变更停止约 2 秒后自动上传/拉取）
                 </label>
                 <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                   <Switch

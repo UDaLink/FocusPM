@@ -14,8 +14,9 @@ import {
 import { DavClient } from '@/sync/dav'
 import {
   createVaultMeta,
-  fetchRemoteMeta,
+  parseRemoteMeta,
   putRemoteMeta,
+  REMOTE_META,
   syncVault,
   type SyncSummary,
 } from '@/sync/engine'
@@ -92,7 +93,10 @@ export const useSyncStore = create<SyncState>((set, get) => ({
   unlock: async (passphrase: string, remember: boolean) => {
     if (!passphrase.trim()) throw new Error('同步口令不能为空')
     const dav = await buildDavClient()
-    let meta = await fetchRemoteMeta(dav)
+    // 一次批量请求同时取元数据与项目集合：既判断是否已存在保险库，也顺带验证口令
+    const bootstrap = await dav.getFiles([REMOTE_META, 'FocusPM/data/projects.enc'])
+    let meta = parseRemoteMeta(bootstrap.get(REMOTE_META))
+    const existing = bootstrap.get('FocusPM/data/projects.enc') ?? null
     if (!meta) {
       meta = createVaultMeta(bytesToBase64(generateSalt()))
       await putRemoteMeta(dav, meta)
@@ -100,7 +104,6 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     const key = await deriveKey(passphrase, meta.salt, meta.iterations)
 
     // 如果云端已有数据，立即验证口令是否正确
-    const existing = await dav.getFile('FocusPM/data/projects.enc')
     if (existing) {
       try {
         await decryptJson(key, existing)
@@ -138,7 +141,8 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     const dav = await buildDavClient()
     set({ status: 'syncing', error: null })
     try {
-      const { summary, etags, versions } = await syncVault(dav, key, meta)
+      const { summary: rawSummary, etags, versions, ifMatch } = await syncVault(dav, key, meta)
+      const summary: SyncSummary = { ...rawSummary, accelerated: dav.isLocalAccelerated() }
       set({
         status: 'success',
         error: null,
@@ -152,6 +156,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
         lastSyncError: undefined,
         syncETags: etags,
         syncVersions: versions,
+        syncIfMatch: ifMatch,
       })
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('focuspm:sync-finished'))

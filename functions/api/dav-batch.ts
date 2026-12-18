@@ -1,4 +1,4 @@
-import { ALLOWED_METHODS, checkTarget, forwardDav, json } from './dav'
+import { ALLOWED_METHODS, checkTarget, forwardDav, json, preflight, withCors } from './dav'
 
 interface Env {
   ALLOWED_DAV_HOSTS?: string
@@ -48,7 +48,7 @@ function base64ToBytes(value: string): Uint8Array {
  * 批量 WebDAV 转发：浏览器一次请求携带多条操作，函数内并发执行。
  * 目的：把「N 次跨网往返」压缩成 1 次浏览器往返，显著缩短云同步耗时。
  */
-export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> => {
+const handlePost = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context
 
   let payload: { ops?: BatchOp[] }
@@ -127,5 +127,11 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   return json({ results })
 }
 
-export const onRequestGet = async (): Promise<Response> =>
-  json({ error: '请使用 POST 调用批量 WebDAV 代理' }, 405)
+export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> =>
+  withCors(await handlePost(context), context.request)
+
+export const onRequestGet = async (context: { request: Request }): Promise<Response> =>
+  withCors(json({ error: '请使用 POST 调用批量 WebDAV 代理' }, 405), context.request)
+
+export const onRequestOptions = async (context: { request: Request }): Promise<Response> =>
+  preflight(context.request)

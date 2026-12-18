@@ -12,6 +12,44 @@ export function json(data: unknown, status = 200): Response {
   })
 }
 
+/**
+ * 仅在线上正式站点（focuspm.pages.dev 及其部署预览域名）发起跨域请求时放行 CORS。
+ * 用途：线上版打开时，若本机正在运行 FocusPM 本机服务（127.0.0.1:8788），
+ * 浏览器可直连本机代理获得更快的 WebDAV 同步，避免绕行跨境网络。
+ */
+const TRUSTED_ORIGINS = /^https:\/\/([a-z0-9-]+\.)?focuspm\.pages\.dev$/
+
+export function corsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin')
+  if (!origin || !TRUSTED_ORIGINS.test(origin)) return {}
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Dav-Method, X-Dav-Depth, If-Match',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin, Access-Control-Request-Private-Network',
+  }
+  // Chrome Private Network Access：允许公网 https 页面访问本机回环地址上的服务
+  if (request.headers.get('Access-Control-Request-Private-Network') === 'true') {
+    headers['Access-Control-Allow-Private-Network'] = 'true'
+  }
+  return headers
+}
+
+/** 给代理响应补上 CORS 头（非受信任来源不加，保持同源行为不变） */
+export function withCors(response: Response, request: Request): Response {
+  const extra = corsHeaders(request)
+  if (Object.keys(extra).length === 0) return response
+  const headers = new Headers(response.headers)
+  for (const [key, value] of Object.entries(extra)) headers.set(key, value)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
+/** 跨域预检响应 */
+export function preflight(request: Request): Response {
+  return new Response(null, { status: 204, headers: corsHeaders(request) })
+}
+
 export function resolveAllowedHosts(env: Env): string[] {
   const custom = (env.ALLOWED_DAV_HOSTS ?? '')
     .split(',')
@@ -65,7 +103,7 @@ export async function forwardDav(
   })
 }
 
-export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> => {
+const handlePost = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context
   const proxyUrl = new URL(request.url)
   const targetRaw = proxyUrl.searchParams.get('url')
@@ -115,5 +153,11 @@ export const onRequestPost = async (context: { request: Request; env: Env }): Pr
   })
 }
 
-export const onRequestGet = async (): Promise<Response> =>
-  json({ error: '请使用 POST 并携带 X-Dav-Method 请求头调用 WebDAV 代理' }, 405)
+export const onRequestPost = async (context: { request: Request; env: Env }): Promise<Response> =>
+  withCors(await handlePost(context), context.request)
+
+export const onRequestGet = async (context: { request: Request }): Promise<Response> =>
+  withCors(json({ error: '请使用 POST 并携带 X-Dav-Method 请求头调用 WebDAV 代理' }, 405), context.request)
+
+export const onRequestOptions = async (context: { request: Request }): Promise<Response> =>
+  preflight(context.request)

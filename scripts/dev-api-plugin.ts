@@ -30,17 +30,22 @@ export function devApiPlugin(): Plugin {
         if (!pathname.startsWith('/api/')) return next()
 
         try {
-          let handler: PagesHandler | undefined
-          if (pathname === '/api/ai/chat') {
-            const mod = (await import('../functions/api/ai/chat.ts')) as { onRequestPost: PagesHandler }
-            handler = mod.onRequestPost
-          } else if (pathname === '/api/dav') {
-            const mod = (await import('../functions/api/dav.ts')) as { onRequestPost: PagesHandler }
-            handler = mod.onRequestPost
-          } else if (pathname === '/api/dav-batch') {
-            const mod = (await import('../functions/api/dav-batch.ts')) as { onRequestPost: PagesHandler }
-            handler = mod.onRequestPost
+          type PagesModule = {
+            onRequestGet?: PagesHandler
+            onRequestPost?: PagesHandler
+            onRequestOptions?: PagesHandler
           }
+          let mod: PagesModule | undefined
+          if (pathname === '/api/ai/chat') {
+            mod = (await import('../functions/api/ai/chat.ts')) as PagesModule
+          } else if (pathname === '/api/dav') {
+            mod = (await import('../functions/api/dav.ts')) as PagesModule
+          } else if (pathname === '/api/dav-batch') {
+            mod = (await import('../functions/api/dav-batch.ts')) as PagesModule
+          }
+          const method = (req.method || 'GET').toUpperCase()
+          const handler =
+            method === 'OPTIONS' ? mod?.onRequestOptions : method === 'GET' ? mod?.onRequestGet : mod?.onRequestPost
           if (!handler) return next()
 
           const body = await readBody(req)

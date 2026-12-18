@@ -162,3 +162,53 @@ describe('批量代理（一次往返完成多条 WebDAV 操作）', () => {
     ).rejects.toBeInstanceOf(DavError)
   })
 })
+
+describe('条件写入（If-Match 快路径）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('probeAndConditionalPut 在 1 次批量请求里同时探测目录并携带 If-Match 上传', async () => {
+    const calls: Array<{ url: string; body: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), body: String(init?.body ?? '') })
+        return new Response(
+          JSON.stringify({
+            results: [
+              { id: 'probe-0', status: 207, body: bytesToBase64(new TextEncoder().encode(`<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/FocusPM/data/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/dav/FocusPM/data/projects.enc</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>3</d:getcontentlength><d:getetag>"abc"</d:getetag></d:prop></d:propstat></d:response></d:multistatus>`)) },
+              { id: 'probe-1', status: 207, body: bytesToBase64(new TextEncoder().encode('<d:multistatus xmlns:d="DAV:"/>')) },
+              { id: 'put-0', status: 201, etag: '"new-etag"' },
+            ],
+          }),
+          { status: 200 },
+        )
+      }),
+    )
+    const client = makeClient()
+    const result = await client.probeAndConditionalPut(['FocusPM/data', 'FocusPM/files'], [
+      { path: 'FocusPM/data/projects.enc', data: new Uint8Array([1, 2, 3]), ifMatch: '"old-etag"' },
+    ])
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('/api/dav-batch')
+    const payload = JSON.parse(calls[0].body) as { ops: Array<{ id: string; method: string; headers?: Record<string, string> }> }
+    expect(payload.ops.map((op) => op.method)).toEqual(['PROPFIND', 'PROPFIND', 'PUT'])
+    expect(payload.ops[2].headers?.['If-Match']).toBe('"old-etag"')
+    expect(result?.probes.get('FocusPM/data')?.[0]).toMatchObject({ name: 'projects.enc', etag: '"abc"' })
+    expect(result?.puts.get('FocusPM/data/projects.enc')).toEqual({ status: 201, etag: '"new-etag"' })
+  })
+
+  it('putFilesConditional 对 412 不抛错，由调用方判断冲突', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ results: [{ id: 'put-0', status: 412 }] }), { status: 200 }),
+      ),
+    )
+    const outcomes = await makeClient().putFilesConditional([
+      { path: 'FocusPM/meta.json', data: new Uint8Array([1]), ifMatch: '"mismatch"' },
+    ])
+    expect(outcomes.get('FocusPM/meta.json')).toEqual({ status: 412, etag: undefined })
+  })
+})

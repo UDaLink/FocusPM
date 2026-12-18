@@ -11,7 +11,7 @@ import {
   normalizeCryptoError,
   type VaultMeta,
 } from './crypto'
-import type { DavTransport } from './dav'
+import { DavError, type DavConditionalPut, type DavTransport } from './dav'
 import { mergeRecords } from './merge'
 
 export const REMOTE_ROOT = 'FocusPM'
@@ -36,6 +36,8 @@ export interface SyncSummary {
   skippedCollections: number
   /** 本次同步耗时（毫秒） */
   durationMs: number
+  /** 是否通过本机服务（127.0.0.1:8788）加速 */
+  accelerated?: boolean
 }
 
 export interface SyncResult {
@@ -44,10 +46,11 @@ export interface SyncResult {
   etags: Record<string, string>
   /** 本次读取时各集合的本地最大 updatedAt，下次据此判断本地是否有新改动 */
   versions: Record<string, number>
+  /** 服务端是否支持 If-Match 条件写入（支持时仅本机改动的同步只需 1 次往返） */
+  ifMatch: boolean
 }
 
-export async function fetchRemoteMeta(dav: DavTransport): Promise<VaultMeta | null> {
-  const bytes = await dav.getFile(REMOTE_META)
+export function parseRemoteMeta(bytes: Uint8Array | null | undefined): VaultMeta | null {
   if (!bytes) return null
   let parsed: VaultMeta
   try {
@@ -59,6 +62,10 @@ export async function fetchRemoteMeta(dav: DavTransport): Promise<VaultMeta | nu
     throw new Error('云端同步元数据格式不正确')
   }
   return parsed
+}
+
+export async function fetchRemoteMeta(dav: DavTransport): Promise<VaultMeta | null> {
+  return parseRemoteMeta(await dav.getFile(REMOTE_META))
 }
 
 export function createVaultMeta(saltBase64: string): VaultMeta {
@@ -123,15 +130,159 @@ function maxUpdatedAt(rows: AnyRecord[]): number {
 
 type CollectionName = (typeof SYNC_COLLECTIONS)[number]
 
+interface LocalCollection {
+  collection: CollectionName
+  rows: AnyRecord[]
+  version: number
+  unchangedLocally: boolean
+  prevEtag?: string
+  hasBaseline: boolean
+}
+
+/**
+ * 快速路径：仅本机有改动，且远端基线 ETag 已知、服务端支持 If-Match。
+ * 在一次批量请求里并发完成「目录探测 + 条件覆盖写入」：
+ * - 任何集合的 If-Match 返回 412，或其它集合远端 ETag 有变化 → 返回 null 交给常规同步合并；
+ * - 全部成功且其它集合未变 → 本次同步只花 1 次往返即可完成。
+ */
+async function tryFastLocalSync(
+  dav: DavTransport,
+  key: CryptoKey,
+  locals: LocalCollection[],
+  started: number,
+): Promise<{ result: SyncResult | null; conflict: boolean }> {
+  const dirty = locals.filter((item) => !item.unchangedLocally)
+  if (dirty.length === 0) return { result: null, conflict: false }
+  // 每个有本地改动的集合都必须有远端基线；archiveItems 可能伴随原件上传，走常规路径
+  if (dirty.some((item) => !item.hasBaseline || !item.prevEtag || item.collection === 'archiveItems')) {
+    return { result: null, conflict: false }
+  }
+  // 批量接口单次最多 32 条操作：2 个 PROPFIND + 上传数需留余量
+  if (dirty.length > 24) return { result: null, conflict: false }
+
+  const uploads: DavConditionalPut[] = []
+  for (const item of dirty) {
+    const rows = [...item.rows].sort((a, b) => {
+      const left = String(a.id)
+      const right = String(b.id)
+      return left < right ? -1 : left > right ? 1 : 0
+    })
+    uploads.push({
+      path: `${REMOTE_DATA_DIR}/${item.collection}.enc`,
+      data: await encryptJson(key, rows),
+      ifMatch: item.prevEtag!,
+    })
+  }
+
+  const batch = await dav.probeAndConditionalPut([REMOTE_DATA_DIR, REMOTE_FILES_DIR], uploads)
+  if (!batch) return { result: null, conflict: false }
+  const dataEntries = batch.probes.get(REMOTE_DATA_DIR) ?? null
+  if (dataEntries === null || !batch.probes.get(REMOTE_FILES_DIR)) return { result: null, conflict: false }
+
+  let conflict = false
+  for (const upload of uploads) {
+    const outcome = batch.puts.get(upload.path)
+    if (!outcome) return { result: null, conflict: false }
+    if (outcome.status === 412) {
+      conflict = true
+      continue
+    }
+    // 目录不存在等可恢复情况交给常规同步处理；其余错误直接抛出
+    if (outcome.status === 404 || outcome.status === 409) return { result: null, conflict: false }
+    if (outcome.status >= 400) {
+      throw new DavError(`上传 ${upload.path}失败（HTTP ${outcome.status}）`, outcome.status)
+    }
+  }
+  if (conflict) return { result: null, conflict: true }
+
+  // 其它集合（本机未改动）的远端 ETag 必须与上次同步一致，否则需要常规同步去拉取/合并
+  const remoteIndex = new Map<string, string | undefined>()
+  for (const entry of dataEntries) {
+    if (!entry.isDir) remoteIndex.set(entry.name, entry.etag)
+  }
+  const dirtyNames = new Set(dirty.map((item) => item.collection))
+  for (const item of locals) {
+    if (dirtyNames.has(item.collection)) continue
+    if ((remoteIndex.get(`${item.collection}.enc`) ?? '') !== (item.prevEtag ?? '')) {
+      return { result: null, conflict: false }
+    }
+  }
+
+  const etags: Record<string, string> = {}
+  const missingEtag: string[] = []
+  for (const item of locals) {
+    if (!dirtyNames.has(item.collection)) {
+      if (item.prevEtag) etags[item.collection] = item.prevEtag
+      continue
+    }
+    const outcome = batch.puts.get(`${REMOTE_DATA_DIR}/${item.collection}.enc`)
+    if (outcome?.etag) etags[item.collection] = outcome.etag
+    else missingEtag.push(item.collection)
+  }
+  // 部分 WebDAV 服务的 PUT 响应不带 ETag：补一次目录探测拿到新 ETag（仍比常规路径少一次往返）
+  if (missingEtag.length > 0) {
+    const refreshed = await dav.probeDir(REMOTE_DATA_DIR)
+    for (const entry of refreshed ?? []) {
+      if (entry.isDir || !entry.name.endsWith('.enc') || !entry.etag) continue
+      const collection = entry.name.slice(0, -4)
+      if (missingEtag.includes(collection)) etags[collection] = entry.etag
+    }
+  }
+
+  const versions: Record<string, number> = {}
+  for (const item of locals) versions[item.collection] = item.version
+
+  return {
+    result: {
+      summary: {
+        at: started,
+        uploadedRecords: dirty.length,
+        downloadedRecords: 0,
+        uploadedFiles: 0,
+        downloadedFiles: 0,
+        deletedFiles: 0,
+        skippedCollections: locals.length - dirty.length,
+        durationMs: Date.now() - started,
+      },
+      etags,
+      versions,
+      ifMatch: true,
+    },
+    conflict: false,
+  }
+}
+
+/** 探测服务端是否真正执行 If-Match（用一个必定不匹配的 ETag 写 meta.json，返回 412 才算支持） */
+async function detectIfMatchSupport(dav: DavTransport, meta: VaultMeta): Promise<boolean> {
+  try {
+    const root = await dav.probeDir(REMOTE_ROOT)
+    const metaEntry = root?.find((entry) => entry.name === 'meta.json')
+    if (!metaEntry?.etag) return false
+    const outcomes = await dav.putFilesConditional([
+      {
+        path: REMOTE_META,
+        data: encodeMetaText(meta),
+        ifMatch: '"focuspm-if-match-probe-not-matching"',
+      },
+    ])
+    // 支持校验 → 412；被忽略 → 2xx（只是把 meta.json 用等价内容重写了一遍，无副作用）
+    return outcomes.get(REMOTE_META)?.status === 412
+  } catch {
+    return false
+  }
+}
+
 /**
  * 全量同步（批量往返优化版）：
  * 1. 一次批量 PROPFIND 拿到 data / files 目录清单（含 ETag）；
- * 2. 远端 ETag 与上次一致且本地无改动 → 跳过该集合；其余集合一次批量 GET 下载；
+ * 2. 远端 ETag 与上次一致且本地无改动 → 跳过该集合；
+ *    只有远端 ETag 变化（或首次同步）的集合才批量 GET 下载；
  * 3. 本地解密合并后，一次批量 PUT 上传所有变化的集合；
  * 4. 本地写回合并进单个 IndexedDB 事务。
- * 稳态（无改动）只需 1 次浏览器往返，有改动时通常 3 次。
+ * 稳态（无改动）只需 1 次浏览器往返；仅本机有改动 2 次（探测 + 上传）；
+ * 仅远端有改动 2 次（探测 + 下载）；两端都有改动 3 次。
  */
-export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultMeta): Promise<SyncResult> {
+export async function syncVault(dav: DavTransport, key: CryptoKey, meta: VaultMeta): Promise<SyncResult> {
   const started = Date.now()
   const settings = await getLocalSettings()
   // 兼容旧版本：早期只记录 lastSyncAt，没有 per-collection 版本号
@@ -144,7 +295,33 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
   let deletedFiles = 0
   const mergedSnapshot: Record<string, unknown[]> = {}
 
-  // ---------- 阶段 1：目录探测 ----------
+  // ---------- 阶段 1：读取本地数据 ----------
+  const tableRows = await Promise.all(
+    SYNC_COLLECTIONS.map(async (collection) => ({
+      collection,
+      rows: (await tableOf(collection).toArray()) as unknown as AnyRecord[],
+    })),
+  )
+  const locals: LocalCollection[] = tableRows.map(({ collection, rows }) => {
+    const version = maxUpdatedAt(rows)
+    const knownVersion = previousVersions[collection]
+    const prevEtag = previousEtags[collection]
+    // 本地记录在这之后没有任何写入，才认为「本地无改动」
+    const unchangedLocally = typeof knownVersion === 'number' && version <= knownVersion
+    // 没有本地版本记录（首次同步/旧版本升级）不算有可用基线，必须走常规下载合并
+    const hasBaseline = typeof knownVersion === 'number' && Boolean(prevEtag)
+    return { collection, rows, version, unchangedLocally, prevEtag, hasBaseline }
+  })
+
+  // ---------- 快速路径：仅本机有改动且服务端支持 If-Match（1 次往返） ----------
+  let ifMatchDisabled = false
+  if (settings.syncIfMatch === true) {
+    const fast = await tryFastLocalSync(dav, key, locals, started)
+    if (fast.result) return fast.result
+    if (fast.conflict) ifMatchDisabled = true
+  }
+
+  // ---------- 阶段 2：目录探测 ----------
   let probes = await dav.probeDirs([REMOTE_DATA_DIR, REMOTE_FILES_DIR])
   let dataEntries = probes.get(REMOTE_DATA_DIR) ?? null
   let fileEntries = probes.get(REMOTE_FILES_DIR) ?? null
@@ -161,28 +338,19 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
     remoteIndex.set(entry.name, { etag: entry.etag, size: entry.size })
   }
 
-  // ---------- 阶段 2：读取本地数据并挑选需要下载的集合 ----------
-  const locals = await Promise.all(
-    SYNC_COLLECTIONS.map(async (collection) => ({
-      collection,
-      rows: (await tableOf(collection).toArray()) as unknown as AnyRecord[],
-    })),
-  )
-
-  const plans = locals.map(({ collection, rows }) => {
-    const fileName = `${collection}.enc`
+  const plans = locals.map((info) => {
+    const fileName = `${info.collection}.enc`
     const remote = remoteIndex.get(fileName)
-    const version = maxUpdatedAt(rows)
-    const knownVersion = previousVersions[collection]
-    // 本地记录在这之后没有任何写入，才认为「本地无改动」
-    const unchangedLocally = typeof knownVersion === 'number' && version <= knownVersion
-    const unchangedRemotely = Boolean(remote?.etag && previousEtags[collection] === remote.etag)
-    const skip = Boolean(remote && unchangedRemotely && unchangedLocally)
-    return { collection, rows, remote, fileName, version, skip }
+    const unchangedRemotely = Boolean(remote?.etag && info.prevEtag === remote.etag)
+    const skip = Boolean(remote && unchangedRemotely && info.unchangedLocally)
+    // 远端文件与上次同步时一致（只是本机有改动）：无需下载，直接用本地记录生成上传内容
+    // 没有本地版本记录（首次同步/旧版本升级）时不能假设远端未变，必须下载后合并
+    const needsDownload = Boolean(remote && (!unchangedRemotely || typeof previousVersions[info.collection] !== 'number'))
+    return { ...info, remote, fileName, skip, unchangedRemotely, needsDownload }
   })
 
   const downloadPaths = plans
-    .filter((plan) => plan.remote && !plan.skip)
+    .filter((plan) => plan.needsDownload)
     .map((plan) => `${REMOTE_DATA_DIR}/${plan.fileName}`)
   const downloads =
     downloadPaths.length > 0
@@ -209,8 +377,8 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
       continue
     }
     let remoteRows: AnyRecord[] = []
-    const remoteBytes = downloads.get(`${REMOTE_DATA_DIR}/${plan.fileName}`) ?? null
-    if (plan.remote && remoteBytes) {
+    const remoteBytes = plan.needsDownload ? (downloads.get(`${REMOTE_DATA_DIR}/${plan.fileName}`) ?? null) : null
+    if (plan.needsDownload && remoteBytes) {
       try {
         const parsed = await decryptJson<AnyRecord[]>(key, remoteBytes)
         if (!Array.isArray(parsed)) throw new Error('云端数据结构异常')
@@ -219,6 +387,8 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
         throw normalizeCryptoError(error)
       }
     }
+    // 远端未变化而本机有改动时 remoteRows 为空：合并结果即本地记录（含软删除墓碑），
+    // remoteDirty 为全部本地记录，随后整集合加密上传覆盖远端；省去一次无意义的下载往返。
     const result = mergeRecords(plan.rows, remoteRows)
     merged.set(collection, result.merged)
     downloadedRecords += result.pulled
@@ -316,21 +486,25 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
     })
   }
 
-  // ---------- 阶段 6：整理 ETag ----------
+  // ---------- 阶段 6：整理 ETag 与本地版本 ----------
+  // 版本号取「合并写回之后」的本地最大 updatedAt，否则拉取远端较新记录后下次同步会被误判为本地有改动
   const versions: Record<string, number> = {}
-  for (const plan of plans) versions[plan.collection] = plan.version
+  for (const [collection, rows] of merged) versions[collection] = maxUpdatedAt(rows)
 
   const etags: Record<string, string> = {}
-  for (const plan of plans) {
-    const remoteEtag = plan.remote?.etag
-    if (plan.skip && remoteEtag) etags[plan.collection] = remoteEtag
-  }
-  let needRefresh = false
+  const uploadedCollections = new Set<string>()
   for (const upload of pendingUploads) {
+    uploadedCollections.add(upload.collection)
     const etag = uploadedEtags.get(upload.path)
     if (etag) etags[upload.collection] = etag
-    else needRefresh = true
   }
+  for (const plan of plans) {
+    // 未上传的集合：远端 ETag 原样记录（包括「只下载未上传」的远端更新集合），下次才能命中跳过
+    if (!uploadedCollections.has(plan.collection)) {
+      if (plan.remote?.etag) etags[plan.collection] = plan.remote.etag
+    }
+  }
+  const needRefresh = pendingUploads.some((upload) => !etags[upload.collection])
   if (needRefresh) {
     const refreshed = await dav.probeDir(REMOTE_DATA_DIR)
     for (const entry of refreshed ?? []) {
@@ -341,6 +515,11 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
   }
 
   await saveSnapshot(mergedSnapshot)
+
+  // 首次（或升级后）探测一次服务端是否支持 If-Match，供下次本机改动走 1 次往返快路径
+  let ifMatch = settings.syncIfMatch
+  if (ifMatchDisabled) ifMatch = false
+  else if (ifMatch === undefined) ifMatch = await detectIfMatchSupport(dav, meta)
 
   return {
     summary: {
@@ -355,6 +534,7 @@ export async function syncVault(dav: DavTransport, key: CryptoKey, _meta: VaultM
     },
     etags,
     versions,
+    ifMatch: Boolean(ifMatch),
   }
 }
 

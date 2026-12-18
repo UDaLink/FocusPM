@@ -16,6 +16,68 @@ export interface DavEntry {
   size?: number
 }
 
+/**
+ * FocusPM 本机服务地址（LaunchAgent 开机自启的 wrangler pages dev）。
+ * 线上版 focuspm.pages.dev 打开时，如果本机服务在线，WebDAV 代理请求优先走本机服务，
+ * 由本机网络直连坚果云（约 0.2~0.5s/次），避免 Cloudflare 跨境往返的 2~30s 延迟。
+ * 仅对 https 的 focuspm.pages.dev 生效；其他设备或本机服务未启动时自动回退同源代理。
+ */
+export const LOCAL_API_ORIGIN = 'http://127.0.0.1:8788'
+const LOCAL_API_CACHE_KEY = 'focuspm:local-api-origin'
+const LOCAL_API_PROBE_TIMEOUT_MS = 900
+
+function isFocusPagesHost(hostname: string): boolean {
+  return hostname === 'focuspm.pages.dev' || hostname.endsWith('.focuspm.pages.dev')
+}
+
+let localApiProbe: Promise<string> | null = null
+
+function disableLocalApi(): void {
+  localApiProbe = Promise.resolve('')
+  try {
+    window.sessionStorage.removeItem(LOCAL_API_CACHE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+/** 探测本机服务是否可用（每个页面会话只探测一次，成功结果缓存在 sessionStorage） */
+export function probeLocalApi(): Promise<string> {
+  if (typeof window === 'undefined') return Promise.resolve('')
+  const { protocol, hostname } = window.location
+  if (protocol !== 'https:' || !isFocusPagesHost(hostname)) return Promise.resolve('')
+  if (localApiProbe) return localApiProbe
+  localApiProbe = (async () => {
+    try {
+      if (window.sessionStorage.getItem(LOCAL_API_CACHE_KEY) === '1') return LOCAL_API_ORIGIN
+    } catch {
+      // ignore
+    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), LOCAL_API_PROBE_TIMEOUT_MS)
+    try {
+      // 一次 GET 既能确认服务在线，也能触发浏览器的 CORS / Private Network 预检
+      await fetch(`${LOCAL_API_ORIGIN}/api/dav-batch`, {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      try {
+        window.sessionStorage.setItem(LOCAL_API_CACHE_KEY, '1')
+      } catch {
+        // ignore
+      }
+      return LOCAL_API_ORIGIN
+    } catch {
+      return ''
+    } finally {
+      window.clearTimeout(timer)
+    }
+  })()
+  return localApiProbe
+}
+
 export class DavError extends Error {
   status: number
   constructor(message: string, status = 0) {
@@ -39,9 +101,27 @@ export type DavTransport = Pick<
   | 'getFile'
   | 'putFiles'
   | 'putFile'
+  | 'putFilesConditional'
+  | 'probeAndConditionalPut'
   | 'ensureDir'
   | 'deleteFile'
 >
+
+export interface DavPutOutcome {
+  status: number
+  etag?: string
+}
+
+export interface DavConditionalPut {
+  path: string
+  data: Uint8Array
+  ifMatch: string
+}
+
+export interface DavFastBatchResult {
+  probes: Map<string, DavEntry[] | null>
+  puts: Map<string, DavPutOutcome>
+}
 
 interface BatchOp {
   id: string
@@ -65,10 +145,33 @@ export class DavClient {
   private auth: string
   /** 批量代理是否可用（老版本部署没有该接口时自动降级为逐条请求） */
   private batchAvailable = true
+  private apiOriginPromise: Promise<string>
+  private apiOrigin = ''
 
   constructor(config: DavConfig) {
     this.baseUrl = config.url.trim().endsWith('/') ? config.url.trim() : `${config.url.trim()}/`
     this.auth = encodeBasicAuth(config.username, config.appPassword)
+    this.apiOriginPromise = probeLocalApi()
+  }
+
+  /** 当前是否通过本机服务加速 */
+  isLocalAccelerated(): boolean {
+    return this.apiOrigin === LOCAL_API_ORIGIN
+  }
+
+  /** 统一走代理请求；本机服务不可用时自动回退到同源线上代理 */
+  private async apiFetch(path: string, init: RequestInit): Promise<Response> {
+    const origin = await this.apiOriginPromise
+    this.apiOrigin = origin
+    if (!origin) return fetch(path, init)
+    try {
+      return await fetch(`${origin}${path}`, init)
+    } catch {
+      disableLocalApi()
+      this.apiOriginPromise = Promise.resolve('')
+      this.apiOrigin = ''
+      return fetch(path, init)
+    }
   }
 
   resolve(path: string): string {
@@ -84,7 +187,7 @@ export class DavClient {
   private async send(
     method: string,
     targetUrl: string,
-    options: { body?: BodyInit; contentType?: string; depth?: string } = {},
+    options: { body?: BodyInit; contentType?: string; depth?: string; ifMatch?: string } = {},
   ): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: this.auth,
@@ -92,10 +195,11 @@ export class DavClient {
     }
     if (options.depth) headers['X-Dav-Depth'] = options.depth
     if (options.contentType) headers['Content-Type'] = options.contentType
+    if (options.ifMatch) headers['If-Match'] = options.ifMatch
 
     let response: Response
     try {
-      response = await fetch(`/api/dav?url=${encodeURIComponent(targetUrl)}`, {
+      response = await this.apiFetch(`/api/dav?url=${encodeURIComponent(targetUrl)}`, {
         method: 'POST',
         headers,
         body: options.body,
@@ -169,6 +273,28 @@ export class DavClient {
     return response.headers.get('ETag') ?? undefined
   }
 
+  /** 单条 PUT（可带 If-Match），不因 4xx 抛错，由调用方判断状态码 */
+  private async putSingle(path: string, data: Uint8Array, ifMatch?: string): Promise<DavPutOutcome> {
+    const response = await this.send('PUT', this.resolve(path), {
+      body: data.slice().buffer as ArrayBuffer,
+      contentType: 'application/octet-stream',
+      ifMatch,
+    })
+    return { status: response.status, etag: response.headers.get('ETag') ?? undefined }
+  }
+
+  private putOp(id: string, item: { path: string; data: Uint8Array; ifMatch?: string }): BatchOp {
+    const headers: Record<string, string> = { Authorization: this.auth, 'Content-Type': 'application/octet-stream' }
+    if (item.ifMatch) headers['If-Match'] = item.ifMatch
+    return {
+      id,
+      method: 'PUT',
+      url: this.resolve(item.path),
+      headers,
+      body: bytesToBase64(item.data),
+    }
+  }
+
   async deleteFile(path: string): Promise<void> {
     const response = await this.send('DELETE', this.resolve(path))
     if (response.ok || response.status === 404 || response.status === 204) return
@@ -226,7 +352,7 @@ export class DavClient {
     if (!this.batchAvailable || ops.length === 0) return null
     let response: Response
     try {
-      response = await fetch('/api/dav-batch', {
+      response = await this.apiFetch('/api/dav-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ops }),
@@ -337,17 +463,16 @@ export class DavClient {
     const ops: BatchOp[] = items.map((item, index) => {
       const id = `put-${index}`
       opIds.set(id, item.path)
-      return {
-        id,
-        method: 'PUT',
-        url: this.resolve(item.path),
-        headers: { Authorization: this.auth, 'Content-Type': 'application/octet-stream' },
-        body: bytesToBase64(item.data),
-      }
+      return this.putOp(id, item)
     })
     const batch = await this.runBatch(ops)
     if (!batch) {
-      await Promise.all(items.map((item) => this.putFile(item.path, item.data)))
+      const outcomes = await Promise.all(items.map((item) => this.putSingle(item.path, item.data)))
+      items.forEach((item, index) => {
+        const outcome = outcomes[index]
+        if (outcome.status >= 400) throw new DavError(`上传 ${item.path}失败（HTTP ${outcome.status}）`, outcome.status)
+        result.set(item.path, outcome.etag)
+      })
       return result
     }
     for (const [id, path] of opIds) {
@@ -363,6 +488,77 @@ export class DavClient {
       result.set(path, entry.etag)
     }
     return result
+  }
+
+  /** 并发条件上传（If-Match），返回每条的状态码（含 412），不因 412 抛错 */
+  async putFilesConditional(items: DavConditionalPut[]): Promise<Map<string, DavPutOutcome>> {
+    const result = new Map<string, DavPutOutcome>()
+    const batch = await this.runBatch(items.map((item, index) => this.putOp(`put-${index}`, item)))
+    if (!batch) {
+      const outcomes = await Promise.all(items.map((item) => this.putSingle(item.path, item.data, item.ifMatch)))
+      items.forEach((item, index) => result.set(item.path, outcomes[index]))
+      return result
+    }
+    for (const [index, item] of items.entries()) {
+      const entry = batch.get(`put-${index}`)
+      if (!entry || entry.error) {
+        result.set(item.path, await this.putSingle(item.path, item.data, item.ifMatch))
+        continue
+      }
+      if (entry.status === 401) throw new DavError('WebDAV 账号或应用密码错误（401）', 401)
+      result.set(item.path, { status: entry.status ?? 0, etag: entry.etag })
+    }
+    return result
+  }
+
+  /**
+   * 一次批量往返：并发探测目录 + 带 If-Match 的条件上传。
+   * 用于「仅本机有改动」的快速同步路径；批量接口不可用或响应异常时返回 null 由调用方降级。
+   */
+  async probeAndConditionalPut(probePaths: string[], items: DavConditionalPut[]): Promise<DavFastBatchResult | null> {
+    const ops: BatchOp[] = []
+    const propfindBody = bytesToBase64(
+      new TextEncoder().encode(
+        `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>`,
+      ),
+    )
+    probePaths.forEach((path, index) => {
+      ops.push({
+        id: `probe-${index}`,
+        method: 'PROPFIND',
+        url: this.resolve(path),
+        headers: {
+          Authorization: this.auth,
+          Depth: '1',
+          'Content-Type': 'application/xml; charset=utf-8',
+        },
+        body: propfindBody,
+      })
+    })
+    items.forEach((item, index) => ops.push(this.putOp(`put-${index}`, item)))
+    const batch = await this.runBatch(ops)
+    if (!batch) return null
+
+    const probes = new Map<string, DavEntry[] | null>()
+    for (const [index, path] of probePaths.entries()) {
+      const entry = batch.get(`probe-${index}`)
+      if (!entry || entry.error || entry.status === 401) {
+        if (entry?.status === 401) throw new DavError('WebDAV 账号或应用密码错误（401）', 401)
+        return null
+      }
+      if (entry.status === 404 || entry.status === 409) probes.set(path, null)
+      else if (entry.status === 207 || entry.status === 200) {
+        probes.set(path, this.parseDirListing(new TextDecoder().decode(base64ToBytes(entry.body ?? '')), path))
+      } else return null
+    }
+    const puts = new Map<string, DavPutOutcome>()
+    for (const [index, item] of items.entries()) {
+      const entry = batch.get(`put-${index}`)
+      if (!entry || entry.error) return null
+      if (entry.status === 401) throw new DavError('WebDAV 账号或应用密码错误（401）', 401)
+      puts.set(item.path, { status: entry.status ?? 0, etag: entry.etag })
+    }
+    return { probes, puts }
   }
 
   /** 列目录：目录不存在时返回空数组 */

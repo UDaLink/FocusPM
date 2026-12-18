@@ -16,7 +16,18 @@ class MemoryDav {
   readonly etags = new Map<string, string>()
   private version = 0
 
-  calls = { probeDirs: 0, probeDir: 0, getFiles: 0, getFile: 0, putFiles: 0, putFile: 0 }
+  calls = {
+    probeDirs: 0,
+    probeDir: 0,
+    getFiles: 0,
+    getFile: 0,
+    putFiles: 0,
+    putFile: 0,
+    probeAndConditionalPut: 0,
+    putFilesConditional: 0,
+  }
+  /** 是否真正校验 If-Match（模拟 WebDAV 服务端能力） */
+  supportsIfMatch = true
 
   async probeDirs(paths: string[]): Promise<Map<string, DavEntry[] | null>> {
     this.calls.probeDirs++
@@ -55,6 +66,33 @@ class MemoryDav {
     return this.write(path, bytes)
   }
 
+  private putConditional(items: Array<{ path: string; data: Uint8Array; ifMatch: string }>) {
+    const result = new Map<string, { status: number; etag?: string }>()
+    for (const item of items) {
+      if (this.supportsIfMatch && this.etags.get(item.path) !== item.ifMatch) {
+        result.set(item.path, { status: 412 })
+        continue
+      }
+      result.set(item.path, { status: 201, etag: this.write(item.path, item.data) })
+    }
+    return result
+  }
+
+  async putFilesConditional(items: Array<{ path: string; data: Uint8Array; ifMatch: string }>) {
+    this.calls.putFilesConditional++
+    return this.putConditional(items)
+  }
+
+  async probeAndConditionalPut(
+    probePaths: string[],
+    items: Array<{ path: string; data: Uint8Array; ifMatch: string }>,
+  ) {
+    this.calls.probeAndConditionalPut++
+    const probes = new Map<string, DavEntry[] | null>()
+    for (const path of probePaths) probes.set(path, this.list(path))
+    return { probes, puts: this.putConditional(items) }
+  }
+
   async ensureDir(path: string): Promise<void> {
     this.dirs.add(path)
   }
@@ -89,13 +127,34 @@ class MemoryDav {
 
 const META: VaultMeta = { v: 1, salt: 'AAAAAAAAAAAAAAAAAAAAAA==', iterations: 1000, createdAt: 0 }
 
+const ZERO_CALLS = {
+  probeDirs: 0,
+  probeDir: 0,
+  getFiles: 0,
+  getFile: 0,
+  putFiles: 0,
+  putFile: 0,
+  probeAndConditionalPut: 0,
+  putFilesConditional: 0,
+}
+
 async function resetDatabase() {
   for (const table of db.tables) await table.clear()
   await saveLocalSettings({
     lastSyncAt: undefined,
     syncETags: undefined,
     syncVersions: undefined,
+    syncIfMatch: undefined,
   })
+}
+
+/** 让 MemoryDav 具备完整目录结构（含 FocusPM/meta.json），用于探测 If-Match 能力 */
+async function prepareVaultDirs(dav: MemoryDav) {
+  dav.dirs.add('FocusPM')
+  await dav.putFiles([
+    { path: 'FocusPM/meta.json', data: new TextEncoder().encode(JSON.stringify(META)) },
+  ])
+  dav.calls = { ...ZERO_CALLS }
 }
 
 describe('同步引擎（批量往返优化）', () => {
@@ -145,7 +204,7 @@ describe('同步引擎（批量往返优化）', () => {
 
     // 记录 ETag + 上次同步时间后，再做一次无改动同步
     await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
-    dav.calls = { probeDirs: 0, probeDir: 0, getFiles: 0, getFile: 0, putFiles: 0, putFile: 0 }
+    dav.calls = { ...ZERO_CALLS }
 
     const second = await syncVault(dav, key, META)
     expect(second.summary.skippedCollections).toBe(18)
@@ -158,7 +217,7 @@ describe('同步引擎（批量往返优化）', () => {
     expect(Object.keys(second.etags)).toHaveLength(2)
   })
 
-  it('本地修改后只下载并上传对应集合', async () => {
+  it('本地修改后不再下载未变化的远端文件，只上传对应集合（2 次往返）', async () => {
     const key = await deriveKey('passphrase', META.salt, META.iterations)
     const dav = new MemoryDav()
     await tableOf('projects').put({
@@ -176,14 +235,16 @@ describe('同步引擎（批量往返优化）', () => {
     })
     const first = await syncVault(dav, key, META)
     await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
-    dav.calls = { probeDirs: 0, probeDir: 0, getFiles: 0, getFile: 0, putFiles: 0, putFile: 0 }
+    dav.calls = { ...ZERO_CALLS }
 
     const updatedAt = first.summary.at + 10
     await tableOf('projects').update('p1', { name: '更名后的项目', updatedAt })
 
     const third = await syncVault(dav, key, META)
     expect(third.summary.uploadedRecords).toBe(1)
-    expect(dav.calls.getFiles).toBe(1)
+    // 远端 projects.enc 的 ETag 未变：跳过下载，直接把本地修改后的集合上传
+    expect(dav.calls.probeDirs).toBe(1)
+    expect(dav.calls.getFiles).toBe(0)
     expect(dav.calls.putFiles).toBe(1)
     expect(third.summary.skippedCollections).toBe(17)
 
@@ -233,9 +294,187 @@ describe('同步引擎（批量往返优化）', () => {
     const encrypted = await encryptJson(key, remoteRows)
     await dav.putFiles([{ path: `${REMOTE_DATA_DIR}/risks.enc`, data: encrypted }])
 
+    dav.calls = { ...ZERO_CALLS }
     const result = await syncVault(dav, key, META)
     expect(result.summary.downloadedRecords).toBe(1)
+    expect(dav.calls.probeDirs).toBe(1)
+    expect(dav.calls.getFiles).toBe(1)
+    expect(dav.calls.putFiles).toBe(0)
     const local = await tableOf('risks').get('r1')
     expect(local?.description).toBe('远端更新后的风险')
+
+    // 只拉取未上传的集合也要记录远端 ETag 与合并后的本地版本，下一次同步才能稳态跳过
+    expect(result.etags.risks).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/risks.enc`))
+    await saveLocalSettings({ lastSyncAt: result.summary.at, syncETags: result.etags, syncVersions: result.versions })
+    dav.calls = { ...ZERO_CALLS }
+    const steady = await syncVault(dav, key, META)
+    expect(steady.summary.skippedCollections).toBe(18)
+    expect(dav.calls.probeDirs).toBe(1)
+    expect(dav.calls.getFiles).toBe(0)
+    expect(dav.calls.putFiles).toBe(0)
+  })
+
+  it('旧版本升级（缺少本地版本记录）时即使远端 ETag 未变也会先下载再合并，不直接覆盖远端', async () => {
+    const key = await deriveKey('passphrase', META.salt, META.iterations)
+    const dav = new MemoryDav()
+    const { encryptJson } = await import('@/sync/crypto')
+    const remoteRows = [
+      {
+        id: 'p1',
+        name: '远端项目',
+        description: '',
+        status: 'active',
+        startDate: '2026-01-01',
+        endDate: '2026-06-30',
+        createdAt: 1,
+        updatedAt: 5,
+        deleted: false,
+      },
+    ]
+    await dav.putFiles([
+      { path: `${REMOTE_DATA_DIR}/projects.enc`, data: await encryptJson(key, remoteRows) },
+    ])
+    await saveLocalSettings({
+      syncETags: { projects: dav.etags.get(`${REMOTE_DATA_DIR}/projects.enc`) ?? '' },
+      syncVersions: undefined,
+    })
+    await tableOf('projects').put({ ...remoteRows[0], name: '本地旧项目', updatedAt: 2 } as never)
+
+    const result = await syncVault(dav, key, META)
+    expect(dav.calls.getFiles).toBe(1)
+    expect(result.summary.downloadedRecords).toBe(1)
+    expect((await tableOf('projects').get('p1'))?.name).toBe('远端项目')
+  })
+
+  it('服务端支持 If-Match 时，仅本机有改动只需 1 次批量往返完成同步', async () => {
+    const key = await deriveKey('passphrase', META.salt, META.iterations)
+    const dav = new MemoryDav()
+    await prepareVaultDirs(dav)
+    await tableOf('projects').put({
+      id: 'p1',
+      name: '示例项目',
+      description: '',
+      status: 'active',
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      createdAt: 1,
+      updatedAt: 1,
+      deleted: false,
+    })
+    const first = await syncVault(dav, key, META)
+    expect(first.ifMatch).toBe(true)
+    await saveLocalSettings({
+      lastSyncAt: first.summary.at,
+      syncETags: first.etags,
+      syncVersions: first.versions,
+      syncIfMatch: first.ifMatch,
+    })
+    dav.calls = { ...ZERO_CALLS }
+
+    const updatedAt = first.summary.at + 10
+    await tableOf('projects').update('p1', { name: '快路径更名', updatedAt })
+    const fast = await syncVault(dav, key, META)
+    expect(fast.summary.uploadedRecords).toBe(1)
+    expect(fast.summary.skippedCollections).toBe(17)
+    expect(dav.calls.probeAndConditionalPut).toBe(1)
+    expect(dav.calls.probeDirs).toBe(0)
+    expect(dav.calls.getFiles).toBe(0)
+    expect(dav.calls.putFiles).toBe(0)
+    expect(fast.etags.projects).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/projects.enc`))
+
+    // 云端内容确实已被更新
+    const { decryptJson } = await import('@/sync/crypto')
+    const remoteRows = await decryptJson<Array<{ name: string }>>(
+      key,
+      dav.files.get(`${REMOTE_DATA_DIR}/projects.enc`)!,
+    )
+    expect(remoteRows[0].name).toBe('快路径更名')
+
+    await saveLocalSettings({
+      lastSyncAt: fast.summary.at,
+      syncETags: fast.etags,
+      syncVersions: fast.versions,
+      syncIfMatch: fast.ifMatch,
+    })
+    dav.calls = { ...ZERO_CALLS }
+    const steady = await syncVault(dav, key, META)
+    expect(steady.summary.skippedCollections).toBe(18)
+    expect(dav.calls.probeDirs).toBe(1)
+    expect(dav.calls.probeAndConditionalPut).toBe(0)
+  })
+
+  it('If-Match 冲突（远端已被其他设备修改）时回退常规同步合并，并关闭快路径', async () => {
+    const key = await deriveKey('passphrase', META.salt, META.iterations)
+    const dav = new MemoryDav()
+    await prepareVaultDirs(dav)
+    await tableOf('projects').put({
+      id: 'p1',
+      name: '初始项目',
+      description: '',
+      status: 'active',
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      createdAt: 1,
+      updatedAt: 1,
+      deleted: false,
+    })
+    const first = await syncVault(dav, key, META)
+    await saveLocalSettings({
+      lastSyncAt: first.summary.at,
+      syncETags: first.etags,
+      syncVersions: first.versions,
+      syncIfMatch: first.ifMatch,
+    })
+    dav.calls = { ...ZERO_CALLS }
+
+    // 另一台设备先改了远端，且时间更新
+    const { encryptJson } = await import('@/sync/crypto')
+    await dav.putFiles([
+      {
+        path: `${REMOTE_DATA_DIR}/projects.enc`,
+        data: await encryptJson(key, [
+          {
+            id: 'p1',
+            name: '远端更新项目',
+            description: '',
+            status: 'active',
+            startDate: '2026-01-01',
+            endDate: '2026-06-30',
+            createdAt: 1,
+            updatedAt: first.summary.at + 100,
+            deleted: false,
+          },
+        ]),
+      },
+    ])
+    dav.calls = { ...ZERO_CALLS }
+    await tableOf('projects').update('p1', { name: '本机旧改动', updatedAt: first.summary.at + 10 })
+
+    const result = await syncVault(dav, key, META)
+    expect(dav.calls.probeAndConditionalPut).toBe(1)
+    expect(dav.calls.probeDirs).toBe(1)
+    expect(dav.calls.getFiles).toBe(1)
+    expect(result.ifMatch).toBe(false)
+    expect((await tableOf('projects').get('p1'))?.name).toBe('远端更新项目')
+  })
+
+  it('服务端忽略 If-Match 时能力探测返回 false，不启用快路径', async () => {
+    const key = await deriveKey('passphrase', META.salt, META.iterations)
+    const dav = new MemoryDav()
+    dav.supportsIfMatch = false
+    await prepareVaultDirs(dav)
+    await tableOf('projects').put({
+      id: 'p1',
+      name: '示例项目',
+      description: '',
+      status: 'active',
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      createdAt: 1,
+      updatedAt: 1,
+      deleted: false,
+    })
+    const first = await syncVault(dav, key, META)
+    expect(first.ifMatch).toBe(false)
   })
 })

@@ -1,12 +1,12 @@
 import { DATA_CHANGED_EVENT, getLocalSettings } from '@/db/repo'
 import { useSyncStore } from '@/stores/sync'
 
-const DEBOUNCE_MS = 5000
+const DEBOUNCE_MS = 2000
 const RETRY_WHILE_SYNCING_MS = 2500
 
 /**
  * 数据变更后防抖自动同步（需开启自动同步且同步已解锁）。
- * 防抖 5 秒，避免连续编辑时反复触发跨网同步；同步进行中则等它结束后补一次。
+ * 防抖 2 秒，避免连续编辑时反复触发同步；同步进行中则等它结束后补一次。
  */
 export function startAutoSync(): () => void {
   if (typeof window === 'undefined') return () => undefined

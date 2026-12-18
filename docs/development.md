@@ -49,6 +49,9 @@ pnpm dev
 | `tests/aggregate.test.ts` | 工作台自动待办规则与排序、进度汇总（`linkId` / `parentId` / 多层 / 环保护）、树构建、后代收集、周日期 |
 | `tests/changeset.test.ts` | AI 变更集应用、部分勾选、非法操作、项目 / 人员级联删除与撤销 |
 | `tests/people.test.ts` | 人员去重复用与级联软删除 |
+| `tests/sync-engine.test.ts` | 同步引擎：跳过下载、ETag/版本记录、If-Match 快路径、412 冲突回退、能力探测 |
+| `tests/dav.test.ts` | WebDAV 客户端：目录探测、批量上传、条件写入（If-Match）与错误处理 |
+| `tests/dav-cors.test.ts` | 代理 API 的 CORS / Private Network Access 预检与来源限制 |
 | `tests/backup.test.ts` | 导出、清空（重写默认模板）、导入恢复、非法备份校验 |
 | `tests/markdown.test.ts` | XSS 转义、安全链接协议、标题 / 列表 / 表格 / 代码块渲染 |
 
@@ -61,7 +64,7 @@ pnpm dev
         → Dexie 写入（软删除、updatedAt）
         → emitDataChanged() 派发 focuspm:data-changed
         → useLiveQuery 订阅刷新页面
-        → startAutoSync 防抖 5 秒后触发 syncNow（若已解锁且开启自动同步）
+        → startAutoSync 防抖 2 秒后触发 syncNow（若已解锁且开启自动同步）
 ```
 
 AI 写入路径：
