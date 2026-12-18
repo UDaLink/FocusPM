@@ -52,7 +52,7 @@ function schedule(overrides: Partial<ScheduleItem>): ScheduleItem {
   }
 }
 
-describe('个人工作台自动待办汇总', () => {
+describe('工作台自动待办汇总', () => {
   const today = '2026-06-10'
 
   it('按规则汇总进行中项目的会议待办、问题、风险、交付物与临近任务', () => {

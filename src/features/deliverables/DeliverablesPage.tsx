@@ -165,7 +165,7 @@ export default function DeliverablesPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">交付物清单</h2>
-          <p className="mt-0.5 text-xs text-slate-400">明确产出什么、验收标准是什么；临近（7 天内）或逾期未验收的交付物会自动进入个人工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">明确产出什么、验收标准是什么；临近（7 天内）或逾期未验收的交付物会自动进入工作台</p>
         </div>
         <div className="flex items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder="搜索交付物…" className="w-44" />

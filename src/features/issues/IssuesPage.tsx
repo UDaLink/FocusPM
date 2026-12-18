@@ -153,7 +153,7 @@ export default function IssuesPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">问题管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">跟踪已经发生的问题、责任人与闭环进展；待处理 / 处理中的问题会自动进入个人工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">跟踪已经发生的问题、责任人与闭环进展；待处理 / 处理中的问题会自动进入工作台</p>
         </div>
         <div className="flex items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder="搜索问题…" className="w-44" />

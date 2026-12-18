@@ -5,7 +5,6 @@ import { FolderKanban, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
-  Card,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -165,96 +164,114 @@ export default function ProjectListPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((project) => {
-            const progress = progressByProject(project.id)
-            const issues = (all?.issues ?? []).filter(
-              (item) => item.projectId === project.id && item.status !== 'resolved' && item.status !== 'closed',
-            ).length
-            const risks = (all?.risks ?? []).filter(
-              (item) => item.projectId === project.id && item.status !== 'closed',
-            ).length
-            const deliverables = (all?.deliverables ?? []).filter(
-              (item) => item.projectId === project.id && item.status !== 'accepted',
-            ).length
-            return (
-              <Card
-                key={project.id}
-                className="group flex cursor-pointer flex-col p-4 transition-all duration-150 hover:border-blue-300 hover:shadow-sm dark:hover:border-blue-800"
-                onClick={() => navigate(`/projects/${project.id}/overview`)}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {project.pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
-                    <h3 className="truncate text-[15px] font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-50 dark:group-hover:text-blue-300">
-                      {project.name}
-                    </h3>
+        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="hidden items-center gap-4 border-b border-slate-200 bg-slate-50/80 px-4 py-2 text-[11px] font-medium tracking-wide text-slate-400 lg:flex dark:border-slate-800 dark:bg-slate-900/60">
+            <span className="min-w-0 flex-1">项目</span>
+            <span className="w-40 shrink-0">周期</span>
+            <span className="w-36 shrink-0">进度</span>
+            <span className="w-60 shrink-0">待关注</span>
+            <span className="w-[92px] shrink-0 text-right">操作</span>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {filtered.map((project) => {
+              const progress = progressByProject(project.id)
+              const issues = (all?.issues ?? []).filter(
+                (item) => item.projectId === project.id && item.status !== 'resolved' && item.status !== 'closed',
+              ).length
+              const risks = (all?.risks ?? []).filter(
+                (item) => item.projectId === project.id && item.status !== 'closed',
+              ).length
+              const deliverables = (all?.deliverables ?? []).filter(
+                (item) => item.projectId === project.id && item.status !== 'accepted',
+              ).length
+              return (
+                <div
+                  key={project.id}
+                  className="group flex cursor-pointer flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 lg:flex-row lg:items-center lg:gap-4"
+                  onClick={() => navigate(`/projects/${project.id}/overview`)}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {project.pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+                        <span className="truncate text-[14px] font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-50 dark:group-hover:text-blue-300">
+                          {project.name}
+                        </span>
+                        <Badge tone={optionTone(PROJECT_STATUS_OPTIONS, project.status)}>
+                          {optionLabel(PROJECT_STATUS_OPTIONS, project.status)}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                        {project.description || '暂无项目目标描述'}
+                      </p>
+                    </div>
                   </div>
-                  <Badge tone={optionTone(PROJECT_STATUS_OPTIONS, project.status)}>
-                    {optionLabel(PROJECT_STATUS_OPTIONS, project.status)}
-                  </Badge>
-                </div>
 
-                <p className="mt-1.5 line-clamp-2 min-h-[36px] text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  {project.description || '暂无项目目标描述'}
-                </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:flex-nowrap lg:gap-4">
+                    <span className="text-[11px] tabular-nums text-slate-400 lg:w-40 lg:shrink-0">
+                      {fmtDate(project.startDate)} ~ {fmtDate(project.endDate)}
+                    </span>
 
-                <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>
-                    {fmtDate(project.startDate)} ~ {fmtDate(project.endDate)}
-                  </span>
-                  <span className="font-medium text-slate-600 dark:text-slate-300">进度 {progress}%</span>
-                </div>
-                <ProgressBar value={progress} className="mt-1.5" />
+                    <div className="flex items-center gap-2 lg:w-36 lg:shrink-0">
+                      <ProgressBar value={progress} className="w-24 flex-1" />
+                      <span className="w-9 shrink-0 text-right text-[11px] font-medium text-slate-600 tabular-nums dark:text-slate-300">
+                        {progress}%
+                      </span>
+                    </div>
 
-                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className={cn(issues > 0 && 'font-medium text-amber-600 dark:text-amber-400')}>未闭环问题 {issues}</span>
-                    <span className={cn(risks > 0 && 'font-medium text-red-600 dark:text-red-400')}>未关闭风险 {risks}</span>
-                    <span>待验收交付 {deliverables}</span>
+                    <div className="flex items-center gap-3 text-[11px] text-slate-500 lg:w-60 lg:shrink-0 dark:text-slate-400">
+                      <span className={cn('whitespace-nowrap', issues > 0 && 'font-medium text-amber-600 dark:text-amber-400')}>
+                        未闭环问题 {issues}
+                      </span>
+                      <span className={cn('whitespace-nowrap', risks > 0 && 'font-medium text-red-600 dark:text-red-400')}>
+                        未关闭风险 {risks}
+                      </span>
+                      <span className="whitespace-nowrap">待验收交付 {deliverables}</span>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 lg:w-[92px] lg:shrink-0 lg:justify-end lg:opacity-0 lg:transition-opacity lg:group-hover:opacity-100">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title={project.pinned ? '取消置顶' : '置顶'}
+                        aria-label={project.pinned ? '取消置顶' : '置顶'}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void updateRecord('projects', project.id, { pinned: !project.pinned })
+                        }}
+                      >
+                        {project.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="编辑项目"
+                        aria-label="编辑项目"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openEdit(project)
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="删除项目"
+                        aria-label="删除项目"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setDeleting(project)
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title={project.pinned ? '取消置顶' : '置顶'}
-                      aria-label={project.pinned ? '取消置顶' : '置顶'}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        void updateRecord('projects', project.id, { pinned: !project.pinned })
-                      }}
-                    >
-                      {project.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title="编辑项目"
-                      aria-label="编辑项目"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        openEdit(project)
-                      }}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title="删除项目"
-                      aria-label="删除项目"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        setDeleting(project)
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
                 </div>
-              </Card>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
       )}
 

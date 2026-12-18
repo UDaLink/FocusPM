@@ -23,7 +23,7 @@ import { cn, fmtDateTime } from '@/lib/utils'
 import { AiSidebar } from '@/features/ai/AiSidebar'
 
 const MAIN_NAV = [
-  { to: '/', label: '个人工作台', icon: LayoutDashboard, end: true },
+  { to: '/', label: '工作台', icon: LayoutDashboard, end: true },
   { to: '/projects', label: '项目中心', icon: FolderKanban, end: false },
   { to: '/people', label: '人员管理', icon: Users, end: false },
 ]

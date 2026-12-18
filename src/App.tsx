@@ -51,7 +51,7 @@ function NotFound() {
       <p className="text-3xl font-semibold text-slate-300 dark:text-slate-700">404</p>
       <p className="mt-2 text-sm text-slate-500">页面不存在</p>
       <a href="/" className="mt-3 text-xs text-blue-600 hover:underline">
-        返回个人工作台
+        返回工作台
       </a>
     </div>
   )

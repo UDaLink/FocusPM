@@ -169,7 +169,7 @@ export default function RisksPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">风险管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">记录潜在风险、影响与应对措施；开放 / 应对中的风险会自动进入个人工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">记录潜在风险、影响与应对措施；开放 / 应对中的风险会自动进入工作台</p>
         </div>
         <div className="flex items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder="搜索风险…" className="w-44" />

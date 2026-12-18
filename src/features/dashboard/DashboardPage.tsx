@@ -143,7 +143,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="个人工作台"
+        title="工作台"
         description={`${dateLabel} · 在管项目 ${activeProjects.length} 个 · 本周日程 ${weekEventCount} 项 · 待跟进 ${autoTodos.length + activeManualTodos.length} 项`}
       />
 

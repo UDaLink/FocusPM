@@ -205,7 +205,7 @@ export default function MeetingsPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">会议管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">只记录「会议主题、会议纪要、待办事项、跟进状态」；未完成的待办会自动进入个人工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">只记录「会议主题、会议纪要、待办事项、跟进状态」；未完成的待办会自动进入工作台</p>
         </div>
         <div className="flex items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder="搜索会议…" className="w-48" />
@@ -438,7 +438,7 @@ export default function MeetingsPage() {
       <ConfirmDialog
         open={Boolean(deleting)}
         title="删除会议"
-        description="确定删除这条会议记录吗？其中的待办事项也会从个人工作台移除。"
+        description="确定删除这条会议记录吗？其中的待办事项也会从工作台移除。"
         confirmText="删除"
         danger
         onClose={() => setDeleting(null)}

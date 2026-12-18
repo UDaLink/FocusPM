@@ -25,11 +25,11 @@ beforeAll(async () => {
 })
 
 describe('应用冒烟渲染', () => {
-  it('首屏渲染个人工作台与全局导航', async () => {
+  it('首屏渲染工作台与全局导航', async () => {
     render(<App />)
     await waitFor(
       () => {
-        expect(screen.getAllByText('个人工作台').length).toBeGreaterThan(0)
+        expect(screen.getAllByText('工作台').length).toBeGreaterThan(0)
       },
       { timeout: 10000 },
     )

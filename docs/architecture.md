@@ -44,7 +44,7 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 2. **数据层** `src/db/*`
    - `db.ts`：Dexie 数据库 `focuspm`，包含 18 个可同步集合与 `fileBlobs`、`syncSnapshots`、`localSettings` 三张本地表。
    - `repo.ts`：统一的新增/修改/软删除、事件广播 `focuspm:data-changed`、项目级联删除、人员去重与级联清理、默认模板与设置读写。
-   - `aggregate.ts`：个人工作台自动待办与日程聚合、三份进度清单的进度汇总（`linkId` / `parentId` 子项均值，带环保护）、树构建与后代收集。
+   - `aggregate.ts`：工作台自动待办与日程聚合、三份进度清单的进度汇总（`linkId` / `parentId` 子项均值，带环保护）、树构建与后代收集。
 3. **状态层** `src/stores/*`（Zustand）
    - `ui.ts`：AI 侧边栏开关与宽度（localStorage 持久化）、移动端导航、解锁弹窗。
    - `ai.ts`：会话切换、发送消息、流式输出、变更集确认/放弃/撤销。
@@ -56,7 +56,7 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 
 | 路径 | 页面 |
 | --- | --- |
-| `/` | 个人工作台 |
+| `/` | 工作台 |
 | `/projects` | 项目中心（项目列表） |
 | `/projects/:projectId/overview` | 项目信息 |
 | `/projects/:projectId/scope` | 范围管理 |

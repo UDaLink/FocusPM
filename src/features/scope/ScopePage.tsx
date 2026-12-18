@@ -23,7 +23,7 @@ import {
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
-import MindMapPanel, { type MindMapItem } from '@/components/MindMap'
+import MindMapPanel, { type MindMapDraft, type MindMapItem } from '@/components/MindMap'
 import { useLiveRecords } from '@/db/hooks'
 import { buildTree, collectDescendantIds } from '@/db/aggregate'
 import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
@@ -64,6 +64,8 @@ export default function ScopePage() {
   const deliverables = useLiveRecords('deliverables', projectId)
 
   const [view, setView] = useState<'mindmap' | 'table'>('mindmap')
+  /** undefined=未在添加；null=添加根节点；string=为指定节点添加子项（均直接内嵌在思维导图中输入） */
+  const [draftParentId, setDraftParentId] = useState<string | null | undefined>(undefined)
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ScopeNode | null>(null)
   const [form, setForm] = useState<ScopeForm>(EMPTY)
@@ -117,6 +119,36 @@ export default function ScopePage() {
     setForm({ ...EMPTY, parentId, order: nextOrder(parentId) })
     setModalOpen(true)
   }
+
+  /** 思维导图内嵌新建：回车直接创建，无需弹窗 */
+  const draft = useMemo<MindMapDraft | null>(() => {
+    if (draftParentId === undefined) return null
+    const parentId = draftParentId
+    const siblings = nodes.filter((node) => node.parentId === parentId)
+    const order = siblings.length === 0 ? 0 : Math.max(...siblings.map((node) => node.order)) + 1
+    return {
+      parentId,
+      onSubmit: async (title: string) => {
+        const name = title.trim()
+        if (!name) return
+        try {
+          await createRecord('scopeNodes', {
+            ...EMPTY,
+            projectId,
+            name,
+            parentId,
+            order,
+          })
+          setDraftParentId((prev) => (prev === parentId ? undefined : prev))
+          toast.success('范围项已添加')
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : '添加失败')
+          throw error
+        }
+      },
+      onCancel: () => setDraftParentId(undefined),
+    }
+  }, [draftParentId, nodes, projectId])
 
   const openEdit = (node: ScopeNode) => {
     setEditing(node)
@@ -248,12 +280,15 @@ export default function ScopePage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">范围管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；点击节点可查看与编辑</p>
+          <p className="mt-0.5 text-xs text-slate-400">用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；在思维导图中点击节点右侧「+」直接输入子项，回车即可添加</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
             value={view}
-            onChange={setView}
+            onChange={(nextView) => {
+              setView(nextView)
+              setDraftParentId(undefined)
+            }}
             options={[
               {
                 value: 'mindmap',
@@ -275,7 +310,10 @@ export default function ScopePage() {
               },
             ]}
           />
-          <Button variant="primary" onClick={() => openCreate(null)}>
+          <Button
+            variant="primary"
+            onClick={() => (view === 'mindmap' ? setDraftParentId(null) : openCreate(null))}
+          >
             <Plus className="h-3.5 w-3.5" />
             添加范围项
           </Button>
@@ -285,8 +323,11 @@ export default function ScopePage() {
       {view === 'mindmap' ? (
         <MindMapPanel
           items={mindItems}
+          draft={draft}
           height="calc(100vh - 240px)"
+          onAddChild={(parentId) => setDraftParentId(parentId)}
           onSelect={(id) => {
+            setDraftParentId(undefined)
             const node = nodes.find((item) => item.id === id)
             if (node) openEdit(node)
           }}
@@ -296,7 +337,7 @@ export default function ScopePage() {
               title="还没有范围项"
               description="先加一个项目总目标作为根节点，再逐层拆解交付范围与工作包。"
               action={
-                <Button variant="primary" onClick={() => openCreate(null)}>
+                <Button variant="primary" onClick={() => setDraftParentId(null)}>
                   <Plus className="h-3.5 w-3.5" />
                   添加范围项
                 </Button>

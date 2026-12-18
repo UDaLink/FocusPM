@@ -35,8 +35,8 @@ interface SyncRecord {
 | `people` | `Person` | 全局 | 人员库：姓名、单位 / 部门、岗位、电话、邮箱、备注 |
 | `archiveItems` | `ArchiveItem` | 全局（可选关联项目） | 归档库条目：`type`（file / link）、名称、链接、备注、标签 `tags[]`、`fileName` / `fileMime` / `fileSize` |
 | `templates` | `Template` | 全局 | 模板库：名称、分类（meeting / retrospective / acceptance / risk / other）、内容 Markdown |
-| `personalTodos` | `PersonalTodo` | 全局 | 个人工作台手动待办：标题、完成状态、截止日期、优先级、备注 |
-| `manualEvents` | `ManualEvent` | 全局 | 个人工作台手动日程：标题、日期、起止时间、备注 |
+| `personalTodos` | `PersonalTodo` | 全局 | 工作台手动待办：标题、完成状态、截止日期、优先级、备注 |
+| `manualEvents` | `ManualEvent` | 全局 | 工作台手动日程：标题、日期、起止时间、备注 |
 | `aiConversations` | `AIConversation` | 全局 | AI 对话会话：标题、消息列表 `messages[]`（内含 `changeSet`） |
 | `operationLogs` | `OperationLog` | 全局 | AI 操作日志：摘要、变更列表 `changes[]`（含前后快照）、是否已撤销 |
 
