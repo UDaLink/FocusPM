@@ -53,6 +53,9 @@ pnpm dev
 | `tests/dav.test.ts` | WebDAV 客户端：目录探测、批量上传、条件写入（If-Match）与错误处理 |
 | `tests/dav-cors.test.ts` | 代理 API 的 CORS / Private Network Access 预检与来源限制 |
 | `tests/backup.test.ts` | 导出、清空（重写默认模板）、导入恢复、非法备份校验 |
+| `tests/mindmap-adapter.test.ts` | 思维导图适配层：虚拟根与向右展开、排序/标签/样式、扁平化、差异写回、折叠迁移、同步判断 |
+| `tests/person-search.test.ts` | 人员模糊搜索：多字段匹配、排序、高亮区间、拼音全拼/首字母按需加载与缓存 |
+| `tests/person-select.test.tsx` | PersonSelect：模糊筛选、键盘选择与回显、新建人员预填与自动选用 |
 | `tests/markdown.test.ts` | XSS 转义、安全链接协议、标题 / 列表 / 表格 / 代码块渲染 |
 
 新增核心逻辑时请补充对应单元测试，确保 `pnpm test` 全部通过。

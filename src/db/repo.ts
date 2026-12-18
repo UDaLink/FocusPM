@@ -123,6 +123,53 @@ export async function deleteRecord<K extends CollectionName>(
   emitDataChanged()
 }
 
+/** 批量更新（一次性事务、只触发一次数据变更通知，用于思维导图拖动排序等批量落库） */
+export async function bulkUpdateRecords<K extends CollectionName>(
+  collection: K,
+  patches: Array<{ id: string; patch: Partial<CollectionMap[K]> & Record<string, any> }>,
+): Promise<void> {
+  if (patches.length === 0) return
+  const table = tableOf(collection)
+  const ts = Date.now()
+  await db.transaction('rw', table, async () => {
+    const ids = patches.map((item) => item.id)
+    const existing = await table.bulkGet(ids)
+    const next: CollectionMap[K][] = []
+    patches.forEach((item, index) => {
+      const current = existing[index]
+      if (!current) return
+      next.push({
+        ...current,
+        ...item.patch,
+        id: item.id,
+        updatedAt: ts,
+      } as CollectionMap[K])
+    })
+    if (next.length > 0) await table.bulkPut(next)
+  })
+  emitDataChanged()
+}
+
+/** 批量软删除（一次性事务、只触发一次数据变更通知） */
+export async function bulkDeleteRecords<K extends CollectionName>(
+  collection: K,
+  ids: string[],
+): Promise<void> {
+  if (ids.length === 0) return
+  const table = tableOf(collection)
+  const ts = Date.now()
+  await db.transaction('rw', table, async () => {
+    const existing = await table.bulkGet(ids)
+    const next: Array<AnyRecord> = []
+    for (const row of existing) {
+      if (!row || row.deleted) continue
+      next.push({ ...(row as AnyRecord), deleted: true, updatedAt: ts })
+    }
+    if (next.length > 0) await table.bulkPut(next as never)
+  })
+  emitDataChanged()
+}
+
 export async function touchProject(projectId: string): Promise<void> {
   const project = await db.projects.get(projectId)
   if (!project || project.deleted) return

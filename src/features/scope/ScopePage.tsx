@@ -1,5 +1,6 @@
 import {
   useMemo,
+  useRef,
   useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -23,10 +24,15 @@ import {
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
-import MindMapPanel, { type MindMapDraft, type MindMapItem } from '@/components/MindMap'
-import { useLiveRecords } from '@/db/hooks'
+import MindMap, {
+  type MindMapHandle,
+  type MindNodeChange,
+  type MindFlatNode,
+  type MindMapItem,
+} from '@/components/MindMap'
+import { useLiveRecords, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds } from '@/db/aggregate'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { bulkDeleteRecords, bulkUpdateRecords, createRecord, deleteRecord, updateRecord } from '@/db/repo'
 import { PRIORITY_OPTIONS, SCOPE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import type { Priority, ScopeNode, ScopeStatus } from '@/types/models'
 
@@ -59,13 +65,15 @@ const EMPTY: ScopeForm = {
 
 export default function ScopePage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
+  const project = useProject(projectId)
   const nodes = useLiveRecords('scopeNodes', projectId)
   const people = useLiveRecords('people')
   const deliverables = useLiveRecords('deliverables', projectId)
 
   const [view, setView] = useState<'mindmap' | 'table'>('mindmap')
-  /** undefined=未在添加；null=添加根节点；string=为指定节点添加子项（均直接内嵌在思维导图中输入） */
-  const [draftParentId, setDraftParentId] = useState<string | null | undefined>(undefined)
+  const mindRef = useRef<MindMapHandle>(null)
+  /** 思维导图内删除的节点快照：撤销删除时用于恢复完整字段 */
+  const deletedSnapshots = useRef(new Map<string, ScopeNode>())
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ScopeNode | null>(null)
   const [form, setForm] = useState<ScopeForm>(EMPTY)
@@ -101,9 +109,12 @@ export default function ScopePage() {
         parentId: node.parentId,
         order: node.order,
         title: node.name,
-        subtitle:
-          [personName(node.ownerId), deliverableName(node.deliverableId)].filter(Boolean).join(' · ') ||
-          optionLabel(SCOPE_STATUS_OPTIONS, node.status),
+        tags: [
+          ...(node.ownerId ? [{ text: personName(node.ownerId), kind: 'owner' as const }] : []),
+          ...(node.deliverableId
+            ? [{ text: `交付物：${deliverableName(node.deliverableId)}`, kind: 'ref' as const }]
+            : []),
+        ],
         tone: node.status === 'done' ? 'done' : node.status === 'doing' ? 'doing' : 'todo',
       })),
     [nodes, personName, deliverableName],
@@ -120,35 +131,59 @@ export default function ScopePage() {
     setModalOpen(true)
   }
 
-  /** 思维导图内嵌新建：回车直接创建，无需弹窗 */
-  const draft = useMemo<MindMapDraft | null>(() => {
-    if (draftParentId === undefined) return null
-    const parentId = draftParentId
-    const siblings = nodes.filter((node) => node.parentId === parentId)
-    const order = siblings.length === 0 ? 0 : Math.max(...siblings.map((node) => node.order)) + 1
-    return {
-      parentId,
-      onSubmit: async (title: string) => {
-        const name = title.trim()
-        if (!name) return
-        try {
-          await createRecord('scopeNodes', {
-            ...EMPTY,
-            projectId,
-            name,
-            parentId,
-            order,
-          })
-          setDraftParentId((prev) => (prev === parentId ? undefined : prev))
-          toast.success('范围项已添加')
-        } catch (error) {
-          toast.error(error instanceof Error ? error.message : '添加失败')
-          throw error
-        }
-      },
-      onCancel: () => setDraftParentId(undefined),
+  /** 思维导图：新增节点（含撤销删除时恢复完整记录） */
+  const handleMindCreate = async (created: MindFlatNode[]) => {
+    for (const node of created) {
+      const cached = deletedSnapshots.current.get(node.id)
+      if (cached) {
+        await updateRecord('scopeNodes', node.id, {
+          ...cached,
+          deleted: false,
+          projectId,
+          name: node.name,
+          parentId: node.parentId,
+          order: node.order,
+        })
+        deletedSnapshots.current.delete(node.id)
+      } else {
+        await createRecord('scopeNodes', {
+          ...EMPTY,
+          id: node.id,
+          projectId,
+          name: node.name,
+          parentId: node.parentId,
+          order: node.order,
+        })
+      }
     }
-  }, [draftParentId, nodes, projectId])
+  }
+
+  const handleMindUpdate = async (changes: MindNodeChange[]) => {
+    await bulkUpdateRecords(
+      'scopeNodes',
+      changes.map((change) => {
+        const patch: Partial<ScopeNode> = {}
+        if (change.name !== undefined) patch.name = change.name
+        if (change.parentId !== undefined) patch.parentId = change.parentId
+        if (change.order !== undefined) patch.order = change.order
+        return { id: change.id, patch }
+      }),
+    )
+  }
+
+  const handleMindDelete = async (ids: string[]) => {
+    const idSet = new Set(ids)
+    for (const node of nodes) {
+      if (idSet.has(node.id)) deletedSnapshots.current.set(node.id, { ...node })
+    }
+    await bulkDeleteRecords('scopeNodes', ids)
+    toast.success(ids.length > 1 ? `已删除范围项及 ${ids.length - 1} 个子项` : '范围项已删除')
+  }
+
+  const handleMindEdit = (id: string) => {
+    const node = nodes.find((item) => item.id === id)
+    if (node) openEdit(node)
+  }
 
   const openEdit = (node: ScopeNode) => {
     setEditing(node)
@@ -280,15 +315,12 @@ export default function ScopePage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">范围管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；在思维导图中点击节点右侧「+」直接输入子项，回车即可添加</p>
+          <p className="mt-0.5 text-xs text-slate-400">用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；思维导图中双击改名、拖拽调整层级，悬停节点点击「+」添加子项</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
             value={view}
-            onChange={(nextView) => {
-              setView(nextView)
-              setDraftParentId(undefined)
-            }}
+            onChange={setView}
             options={[
               {
                 value: 'mindmap',
@@ -312,7 +344,7 @@ export default function ScopePage() {
           />
           <Button
             variant="primary"
-            onClick={() => (view === 'mindmap' ? setDraftParentId(null) : openCreate(null))}
+            onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
           >
             <Plus className="h-3.5 w-3.5" />
             添加范围项
@@ -321,23 +353,24 @@ export default function ScopePage() {
       </div>
 
       {view === 'mindmap' ? (
-        <MindMapPanel
+        <MindMap
+          ref={mindRef}
+          rootLabel={project?.name || '未命名项目'}
           items={mindItems}
-          draft={draft}
+          newTopicName="新范围项"
           height="calc(100vh - 240px)"
-          onAddChild={(parentId) => setDraftParentId(parentId)}
-          onSelect={(id) => {
-            setDraftParentId(undefined)
-            const node = nodes.find((item) => item.id === id)
-            if (node) openEdit(node)
-          }}
+          onEdit={handleMindEdit}
+          onCreate={handleMindCreate}
+          onUpdate={handleMindUpdate}
+          onDelete={handleMindDelete}
+          onError={(message) => toast.error(message)}
           empty={
             <EmptyState
               icon={<Network className="h-5 w-5" />}
               title="还没有范围项"
               description="先加一个项目总目标作为根节点，再逐层拆解交付范围与工作包。"
               action={
-                <Button variant="primary" onClick={() => setDraftParentId(null)}>
+                <Button variant="primary" onClick={() => mindRef.current?.addTopLevel()}>
                   <Plus className="h-3.5 w-3.5" />
                   添加范围项
                 </Button>

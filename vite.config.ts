@@ -36,6 +36,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        // 拼音词库按需加载，不进入首屏预缓存
+        globIgnores: ['**/assets/pinyin-*.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
@@ -57,7 +59,8 @@ export default defineConfig({
         advancedChunks: {
           groups: [
             { name: 'react-vendor', test: /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|zustand|sonner|use-sync-external-store|react-compiler-runtime|@tanstack)\// },
-            { name: 'flow', test: /node_modules\/@xyflow\// },
+            { name: 'mindmap', test: /node_modules\/mind-elixir\// },
+            { name: 'pinyin', test: /node_modules\/pinyin-pro\// },
             { name: 'pdf', test: /node_modules\/pdfjs-dist\// },
             { name: 'xlsx', test: /node_modules\/xlsx\// },
             { name: 'mammoth', test: /node_modules\/mammoth\// },

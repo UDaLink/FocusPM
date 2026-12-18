@@ -1,5 +1,6 @@
 import {
   useMemo,
+  useRef,
   useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -28,11 +29,16 @@ import {
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
-import MindMapPanel, { type MindMapItem } from '@/components/MindMap'
+import MindMap, {
+  type MindMapHandle,
+  type MindFlatNode,
+  type MindMapItem,
+  type MindNodeChange,
+} from '@/components/MindMap'
 import { GanttChart } from '@/components/GanttChart'
-import { useLiveRecords } from '@/db/hooks'
+import { useLiveRecords, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds, computeScheduleProgress } from '@/db/aggregate'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { bulkDeleteRecords, bulkUpdateRecords, createRecord, deleteRecord, updateRecord } from '@/db/repo'
 import { PLAN_TYPE_OPTIONS, SCHEDULE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import { fmtMonthDay, todayISO } from '@/lib/utils'
 import type { PlanType, ScheduleItem, ScheduleStatus } from '@/types/models'
@@ -80,6 +86,7 @@ function emptyForm(): ScheduleForm {
 
 export default function SchedulePage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
+  const project = useProject(projectId)
   const allItems = useLiveRecords('scheduleItems', projectId)
   const people = useLiveRecords('people')
 
@@ -89,6 +96,9 @@ export default function SchedulePage() {
   const [editing, setEditing] = useState<ScheduleItem | null>(null)
   const [form, setForm] = useState<ScheduleForm>(() => emptyForm())
   const [deleting, setDeleting] = useState<ScheduleItem | null>(null)
+  const mindRef = useRef<MindMapHandle>(null)
+  /** 思维导图内删除的任务快照：撤销删除时用于恢复完整字段 */
+  const deletedSnapshots = useRef(new Map<string, ScheduleItem>())
 
   const personName = useMemo(() => {
     const map = new Map(people.map((person) => [person.id, person.name]))
@@ -115,20 +125,24 @@ export default function SchedulePage() {
     return result
   }, [planItems])
 
+  const mindRootLabel = `${project?.name || '未命名项目'} · ${optionLabel(PLAN_TYPE_OPTIONS, planType)}`
+
   const mindItems = useMemo<MindMapItem[]>(
     () =>
-      planItems.map((item) => ({
-        id: item.id,
-        parentId: item.parentId,
-        order: item.order,
-        title: item.name,
-        subtitle:
-          [item.startDate && item.endDate ? `${fmtMonthDay(item.startDate)} ~ ${fmtMonthDay(item.endDate)}` : '', personName(item.ownerId)]
-            .filter(Boolean)
-            .join(' · ') || optionLabel(SCHEDULE_STATUS_OPTIONS, item.status),
-        progress: progressMap.get(item.id)?.progress ?? item.progress,
-        tone: item.status === 'done' ? 'done' : item.status === 'doing' ? 'doing' : 'todo',
-      })),
+      planItems.map((item) => {
+        const progress = progressMap.get(item.id)?.progress ?? item.progress ?? 0
+        return {
+          id: item.id,
+          parentId: item.parentId,
+          order: item.order,
+          title: item.name,
+          tags: [
+            ...(item.ownerId ? [{ text: personName(item.ownerId), kind: 'owner' as const }] : []),
+            { text: `进度 ${progress}%`, kind: 'progress' as const },
+          ],
+          tone: item.status === 'done' ? 'done' : item.status === 'doing' ? 'doing' : 'todo',
+        }
+      }),
     [planItems, personName, progressMap],
   )
 
@@ -144,6 +158,84 @@ export default function SchedulePage() {
   const nextOrder = (parentId: string | null): number => {
     const siblings = planItems.filter((item) => item.parentId === parentId)
     return siblings.length === 0 ? 0 : Math.max(...siblings.map((item) => item.order)) + 1
+  }
+
+  /** 思维导图：新增节点（含撤销删除时恢复完整记录） */
+  const handleMindCreate = async (created: MindFlatNode[]) => {
+    for (const node of created) {
+      const cached = deletedSnapshots.current.get(node.id)
+      if (cached) {
+        await updateRecord('scheduleItems', node.id, {
+          ...cached,
+          deleted: false,
+          projectId,
+          planType,
+          name: node.name,
+          parentId: node.parentId,
+          order: node.order,
+        })
+        deletedSnapshots.current.delete(node.id)
+      } else {
+        await createRecord('scheduleItems', {
+          ...emptyForm(),
+          id: node.id,
+          projectId,
+          planType,
+          name: node.name,
+          parentId: node.parentId,
+          order: node.order,
+        })
+      }
+    }
+  }
+
+  const handleMindUpdate = async (changes: MindNodeChange[]) => {
+    await bulkUpdateRecords(
+      'scheduleItems',
+      changes.map((change) => {
+        const patch: Partial<ScheduleItem> = {}
+        if (change.name !== undefined) patch.name = change.name
+        if (change.parentId !== undefined) patch.parentId = change.parentId
+        if (change.order !== undefined) patch.order = change.order
+        return { id: change.id, patch }
+      }),
+    )
+  }
+
+  const handleMindDelete = async (ids: string[]) => {
+    const removed = new Set(ids)
+    for (const item of planItems) {
+      if (removed.has(item.id)) deletedSnapshots.current.set(item.id, { ...item })
+    }
+    const patches: Array<{ id: string; patch: Partial<ScheduleItem> }> = []
+    for (const other of allItems) {
+      if (removed.has(other.id)) continue
+      const patch: Partial<ScheduleItem> = {}
+      let changed = false
+      if (other.linkId && removed.has(other.linkId)) {
+        patch.linkId = null
+        changed = true
+      }
+      if ((other.dependencies ?? []).some((dep) => removed.has(dep))) {
+        patch.dependencies = (other.dependencies ?? []).filter((dep) => !removed.has(dep))
+        changed = true
+      }
+      if (changed) patches.push({ id: other.id, patch })
+    }
+    await bulkDeleteRecords('scheduleItems', ids)
+    if (patches.length > 0) await bulkUpdateRecords('scheduleItems', patches)
+    toast.success(
+      patches.length > 0
+        ? `已删除${ids.length > 1 ? ` ${ids.length} 个任务` : '任务'}并清理相关关联`
+        : ids.length > 1
+          ? `已删除 ${ids.length} 个任务`
+          : '任务已删除',
+    )
+  }
+
+  const handleMindEdit = (id: string) => {
+    const item = planItems.find((it) => it.id === id)
+    if (item) openEdit(item)
   }
 
   const openCreate = (parentId: string | null = null) => {
@@ -359,7 +451,10 @@ export default function SchedulePage() {
           : '把计划拆成有开始/结束日期的任务，左侧任务可设前置依赖。'
       }
       action={
-        <Button variant="primary" onClick={() => openCreate(null)}>
+        <Button
+          variant="primary"
+          onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
+        >
           <Plus className="h-3.5 w-3.5" />
           添加任务
         </Button>
@@ -421,7 +516,10 @@ export default function SchedulePage() {
               },
             ]}
           />
-          <Button variant="primary" onClick={() => openCreate(null)}>
+          <Button
+            variant="primary"
+            onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
+          >
             <Plus className="h-3.5 w-3.5" />
             添加任务
           </Button>
@@ -429,14 +527,18 @@ export default function SchedulePage() {
       </div>
 
       {view === 'mindmap' && (
-        <MindMapPanel
+        <MindMap
           key={`mm-${planType}`}
+          ref={mindRef}
+          rootLabel={mindRootLabel}
           items={mindItems}
+          newTopicName="新任务"
           height="calc(100vh - 270px)"
-          onSelect={(id) => {
-            const item = planItems.find((it) => it.id === id)
-            if (item) openEdit(item)
-          }}
+          onEdit={handleMindEdit}
+          onCreate={handleMindCreate}
+          onUpdate={handleMindUpdate}
+          onDelete={handleMindDelete}
+          onError={(message) => toast.error(message)}
           empty={emptyState}
         />
       )}

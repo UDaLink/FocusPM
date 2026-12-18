@@ -133,30 +133,184 @@
   }
 }
 
-/* React Flow 视觉微调 */
-.react-flow__attribution {
-  display: none;
-}
-.react-flow__node {
+/* 思维导图（Mind Elixir）视觉微调 */
+.focuspm-mindmap .map-container {
+  background: transparent;
   font-family: inherit;
 }
-.react-flow__controls {
-  @apply overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900;
+.focuspm-mindmap .map-container .me-tpc {
+  max-width: 260px;
+  transition:
+    box-shadow 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
-.react-flow__controls-button {
-  @apply border-b-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-b-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800;
-  width: 28px;
-  height: 28px;
+.focuspm-mindmap .map-container .me-parent .me-tpc:hover {
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
 }
-.react-flow__controls-button svg {
-  fill: currentColor;
-  max-width: 12px;
-  max-height: 12px;
+.focuspm-mindmap .map-container .me-tpc.selected {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
 }
-.react-flow__edge-path {
-  stroke: #94a3b8;
-  stroke-width: 1.5;
+.focuspm-mindmap .map-container .me-root .me-tpc.selected {
+  outline-color: #1d4ed8;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
 }
-.dark .react-flow__edge-path {
-  stroke: #475569;
+.focuspm-mindmap .map-container .me-parent .me-tpc .show {
+  background: rgba(37, 99, 235, 0.22);
+  border-radius: 8px;
+}
+.focuspm-mindmap .map-container #input-box {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #0f172a;
+  background: #ffffff;
+  border-radius: 8px;
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  padding: 6px 10px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+.dark .focuspm-mindmap .map-container #input-box {
+  color: #f1f5f9;
+  background: #0f172a;
+  outline-color: #60a5fa;
+}
+.focuspm-mindmap .map-container .me-root .me-tpc ~ #input-box,
+.focuspm-mindmap .map-container .me-root #input-box {
+  font-size: 15px;
+  font-weight: 600;
+}
+.focuspm-mindmap .map-container .tags span.pm-tag {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  margin: 4px 4px 0 0;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.focuspm-mindmap .map-container .tags span.pm-tag-owner {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+.focuspm-mindmap .map-container .tags span.pm-tag-ref {
+  color: #475569;
+  background: #e2e8f0;
+}
+.focuspm-mindmap .map-container .tags span.pm-tag-progress {
+  color: #047857;
+  background: #d1fae5;
+}
+.dark .focuspm-mindmap .map-container .tags span.pm-tag-owner {
+  color: #bfdbfe;
+  background: rgba(37, 99, 235, 0.28);
+}
+.dark .focuspm-mindmap .map-container .tags span.pm-tag-ref {
+  color: #cbd5e1;
+  background: #334155;
+}
+.dark .focuspm-mindmap .map-container .tags span.pm-tag-progress {
+  color: #a7f3d0;
+  background: rgba(5, 150, 105, 0.28);
+}
+
+/* 节点右侧「+」添加子项 */
+.focuspm-mindmap .me-tpc > .pm-node-add {
+  pointer-events: auto !important;
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  z-index: 6;
+  display: flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #bfdbfe;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #2563eb;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.focuspm-mindmap .me-parent:hover > .me-tpc > .pm-node-add,
+.focuspm-mindmap .me-root:hover > .me-tpc > .pm-node-add,
+.focuspm-mindmap .me-tpc.selected > .pm-node-add,
+.focuspm-mindmap .me-tpc:focus-within > .pm-node-add {
+  opacity: 1;
+}
+.focuspm-mindmap .me-tpc > .pm-node-add:hover {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+  transform: scale(1.08);
+}
+.dark .focuspm-mindmap .me-tpc > .pm-node-add {
+  border-color: #3b82f6;
+  background: #1e293b;
+  color: #93c5fd;
+}
+.dark .focuspm-mindmap .me-tpc > .pm-node-add:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+@media (hover: none) {
+  .focuspm-mindmap .me-tpc > .pm-node-add {
+    opacity: 1;
+  }
+}
+
+/* 右键菜单：只保留本系统支持的操作 */
+.focuspm-mindmap .map-container #cm-add_parent,
+.focuspm-mindmap .map-container #cm-fucus,
+.focuspm-mindmap .map-container #cm-unfucus,
+.focuspm-mindmap .map-container #cm-link,
+.focuspm-mindmap .map-container #cm-link-bidirectional,
+.focuspm-mindmap .map-container #cm-summary {
+  display: none !important;
+}
+.focuspm-mindmap .map-container .context-menu .menu-list {
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  padding: 4px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+.focuspm-mindmap .map-container .context-menu .menu-list li {
+  border-bottom: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  min-width: 176px;
+  padding: 6px 8px;
+}
+.focuspm-mindmap .map-container .context-menu .menu-list li:hover {
+  background: #eff6ff;
+  filter: none;
+}
+.focuspm-mindmap .map-container .context-menu .key {
+  background: #f1f5f9;
+  color: #64748b;
+}
+.dark .focuspm-mindmap .map-container .context-menu .menu-list {
+  border-color: #334155;
+}
+.dark .focuspm-mindmap .map-container .context-menu .menu-list li:hover {
+  background: #334155;
+}
+.dark .focuspm-mindmap .map-container .context-menu .key {
+  background: #0f172a;
+  color: #94a3b8;
 }

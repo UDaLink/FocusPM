@@ -40,7 +40,7 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 
 1. **表现层** `src/features/*`、`src/components/*`
    - 页面只通过 `db/hooks.ts` 的 `useLiveRecords` / `useProjects` / `useSettings` 订阅数据（基于 `dexie-react-hooks` 的 `useLiveQuery`），数据变更自动重渲染。
-   - 通用组件：`DataTable`（排序 + 1000 行级虚拟滚动）、`MindMap`（基于 @xyflow/react 的自定义节点 + 树形自动布局）、`GanttChart`（自研时间轴、拖拽改期/改进度、依赖连线）。
+   - 通用组件：`DataTable`（排序 + 1000 行级虚拟滚动）、`MindMap`（基于 Mind Elixir + `src/lib/mindMapData.ts` 适配层：虚拟只读根、向右展开、拖拽改层级/排序、双击内联改名、撤销重做、节点「+」与选中操作条）、`GanttChart`（自研时间轴、拖拽改期/改进度/依赖连线）、`PersonSelect`（全局人员模糊搜索下拉，支持姓名/单位/岗位/电话/邮箱与拼音全拼、首字母）。
 2. **数据层** `src/db/*`
    - `db.ts`：Dexie 数据库 `focuspm`，包含 18 个可同步集合与 `fileBlobs`、`syncSnapshots`、`localSettings` 三张本地表。
    - `repo.ts`：统一的新增/修改/软删除、事件广播 `focuspm:data-changed`、项目级联删除、人员去重与级联清理、默认模板与设置读写。
@@ -78,7 +78,7 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 
 ## 性能策略
 
-- **首屏预算**：首屏 JS gzip ≤ 250KB。重型依赖拆分为独立懒加载 chunk：`flow`（思维导图）、`pdf`、`xlsx`、`mammoth`；基础依赖拆为 `react-vendor`、`dexie`、`date-fns`。
+- **首屏预算**：首屏 JS gzip ≤ 250KB。重型依赖拆分为独立懒加载 chunk：`mindmap`（思维导图）、`pinyin`（人员搜索拼音，仅输入英文时动态加载且不进入 PWA 预缓存）、`pdf`、`xlsx`、`mammoth`；基础依赖拆为 `react-vendor`、`dexie`、`date-fns`。
 - **虚拟滚动**：`DataTable` 超过 80 行时启用 `@tanstack/react-virtual`，支撑 1000 行级表格流畅滚动。
 - **按需解析**：资料解析器（PDF / Word / Excel）通过动态 `import()` 加载，仅在用户上传对应文件时下载。
 - **本地读写**：数据直接读写 IndexedDB，无网络往返；同步与 AI 请求全部异步非阻塞。
