@@ -9,6 +9,10 @@ export interface Syncable {
 
 export interface MergeResult<T extends Syncable> {
   merged: T[]
+  /** 合并结果与本地不同的记录（只需写回这些记录） */
+  localDirty: T[]
+  /** 合并结果与远端不同的记录（用于判断是否需要重新上传整个集合） */
+  remoteDirty: T[]
   /** 合并结果与本地不同的记录数（需要写回本地） */
   localChanged: number
   /** 合并结果与远端不同的记录数（需要重新上传） */
@@ -26,8 +30,8 @@ export function mergeRecords<T extends Syncable>(local: T[], remote: T[]): Merge
   const localMap = new Map(local.map((record) => [record.id, record]))
   const remoteMap = new Map(remote.map((record) => [record.id, record]))
   const ids = new Set<string>([...localMap.keys(), ...remoteMap.keys()])
-  let localChanged = 0
-  let remoteChanged = 0
+  const localDirty: T[] = []
+  const remoteDirty: T[] = []
   let pulled = 0
   const merged: T[] = []
 
@@ -53,10 +57,17 @@ export function mergeRecords<T extends Syncable>(local: T[], remote: T[]): Merge
     const localCanon = localRecord ? canonical(localRecord) : ''
     const remoteCanon = remoteRecord ? canonical(remoteRecord) : ''
     const winnerCanon = canonical(winner)
-    if (winnerCanon !== localCanon) localChanged++
-    if (winnerCanon !== remoteCanon) remoteChanged++
+    if (winnerCanon !== localCanon) localDirty.push(winner)
+    if (winnerCanon !== remoteCanon) remoteDirty.push(winner)
   }
 
   merged.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return { merged, localChanged, remoteChanged, pulled }
+  return {
+    merged,
+    localDirty,
+    remoteDirty,
+    localChanged: localDirty.length,
+    remoteChanged: remoteDirty.length,
+    pulled,
+  }
 }

@@ -37,6 +37,9 @@ export function devApiPlugin(): Plugin {
           } else if (pathname === '/api/dav') {
             const mod = (await import('../functions/api/dav.ts')) as { onRequestPost: PagesHandler }
             handler = mod.onRequestPost
+          } else if (pathname === '/api/dav-batch') {
+            const mod = (await import('../functions/api/dav-batch.ts')) as { onRequestPost: PagesHandler }
+            handler = mod.onRequestPost
           }
           if (!handler) return next()
 

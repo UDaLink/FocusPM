@@ -61,7 +61,7 @@ pnpm dev
         → Dexie 写入（软删除、updatedAt）
         → emitDataChanged() 派发 focuspm:data-changed
         → useLiveQuery 订阅刷新页面
-        → startAutoSync 防抖 3 秒后触发 syncNow（若已解锁且开启自动同步）
+        → startAutoSync 防抖 5 秒后触发 syncNow（若已解锁且开启自动同步）
 ```
 
 AI 写入路径：

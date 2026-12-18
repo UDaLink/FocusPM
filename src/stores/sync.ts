@@ -32,6 +32,8 @@ interface SyncState {
   unlock: (passphrase: string, remember: boolean) => Promise<void>
   lock: () => Promise<void>
   syncNow: () => Promise<SyncSummary | null>
+  /** 各集合上次同步成功时的远端 ETag，用于跳过未变化的集合 */
+  lastEtags: Record<string, string> | null
 }
 
 async function buildDavClient(): Promise<DavClient> {
@@ -51,6 +53,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
   error: null,
   lastSyncAt: null,
   lastSummary: null,
+  lastEtags: null,
 
   init: async () => {
     const settings = await getLocalSettings()
@@ -77,6 +80,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       status: settings.lastSyncStatus === 'error' ? 'error' : 'idle',
       error: settings.lastSyncError ?? null,
       lastSyncAt: settings.lastSyncAt ?? null,
+      lastEtags: settings.syncETags ?? null,
     })
     if (key && meta && settings.sync.autoSync) {
       void get()
@@ -134,12 +138,19 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     const dav = await buildDavClient()
     set({ status: 'syncing', error: null })
     try {
-      const summary = await syncVault(dav, key, meta)
-      set({ status: 'success', error: null, lastSyncAt: summary.at, lastSummary: summary })
+      const { summary, etags } = await syncVault(dav, key, meta)
+      set({
+        status: 'success',
+        error: null,
+        lastSyncAt: summary.at,
+        lastSummary: summary,
+        lastEtags: etags,
+      })
       await saveLocalSettings({
         lastSyncAt: summary.at,
         lastSyncStatus: 'success',
         lastSyncError: undefined,
+        syncETags: etags,
       })
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('focuspm:sync-finished'))

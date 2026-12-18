@@ -274,6 +274,8 @@ export interface LocalSettings {
   lastSyncAt?: number
   lastSyncStatus?: 'success' | 'error' | 'syncing'
   lastSyncError?: string
+  /** 上次同步成功时各集合的远端 ETag，用于跳过未变化的集合下载 */
+  syncETags?: Record<string, string>
 }
 
 export const DEFAULT_AI_CONFIG: AIConfig = {

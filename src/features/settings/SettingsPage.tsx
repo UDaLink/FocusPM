@@ -333,7 +333,9 @@ export default function SettingsPage() {
   }
 
   const counts = lastSummary
-    ? `上传变更 ${lastSummary.uploadedRecords} 条，下载变更 ${lastSummary.downloadedRecords} 条，文件上传 ${lastSummary.uploadedFiles} / 下载 ${lastSummary.downloadedFiles}`
+    ? `上传变更 ${lastSummary.uploadedRecords} 条，下载变更 ${lastSummary.downloadedRecords} 条，文件上传 ${lastSummary.uploadedFiles} / 下载 ${lastSummary.downloadedFiles}，耗时 ${(lastSummary.durationMs / 1000).toFixed(1)}s${
+        lastSummary.skippedCollections > 0 ? `（跳过 ${lastSummary.skippedCollections} 个未变化集合）` : ''
+      }`
     : ''
 
   return (
@@ -494,7 +496,7 @@ export default function SettingsPage() {
                     onChange={(checked) => setSyncForm({ ...syncForm, autoSync: checked })}
                     label="自动同步"
                   />
-                  自动同步（变更后约 3 秒自动上传/拉取）
+                  自动同步（变更停止约 5 秒后自动上传/拉取）
                 </label>
                 <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                   <Switch

@@ -151,7 +151,12 @@ function SyncStatusChip() {
     if (status === 'syncing') return
     void syncNow()
       .then((summary) => {
-        if (summary) toast.success('同步完成')
+        if (!summary) return
+        toast.success(
+          summary.skippedCollections > 0 && summary.uploadedRecords === 0 && summary.downloadedRecords === 0
+            ? `已是最新（${(summary.durationMs / 1000).toFixed(1)}s）`
+            : `同步完成：上传 ${summary.uploadedRecords} / 下载 ${summary.downloadedRecords} 条（${(summary.durationMs / 1000).toFixed(1)}s）`,
+        )
       })
       .catch((err) => toast.error(err instanceof Error ? err.message : '同步失败'))
   }

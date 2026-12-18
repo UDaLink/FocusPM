@@ -52,6 +52,8 @@ export async function importBackup(backup: BackupFile): Promise<{ imported: numb
     }
   })
   await ensureSeeded()
+  // 备份内容与云端可能完全不同，清空同步指纹以触发一次完整比对
+  await resetSyncFingerprint()
   emitDataChanged()
   return { imported }
 }
@@ -71,5 +73,11 @@ export async function clearAllData(): Promise<void> {
   )
   await saveLocalSettings({ seeded: false })
   await ensureSeeded()
+  await resetSyncFingerprint()
   emitDataChanged()
+}
+
+/** 清除同步指纹（ETag 与上次同步时间），下次同步会完整比对全部集合 */
+async function resetSyncFingerprint(): Promise<void> {
+  await saveLocalSettings({ lastSyncAt: undefined, syncETags: undefined })
 }
