@@ -1,41 +1,27 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Pencil, Plus, Trash2, UserRound } from 'lucide-react'
-import {
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  Field,
-  Input,
-  Modal,
-  SearchInput,
-  Textarea,
-} from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Button, ConfirmDialog, Field, Input, Modal, SearchInput, Textarea } from '@/components/ui'
 import { PersonSelect } from '@/components/PersonSelect'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { PersonCellEditor } from '@/components/grid/editors'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { deleteRecord, updateRecord } from '@/db/repo'
 import type { TeamMember } from '@/types/models'
 
 export default function TeamPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const members = useLiveRecords('teamMembers', projectId)
   const resources = useLiveRecords('resources')
-  const personMap = useMemo(
-    () => new Map(resources.map((person) => [person.id, person])),
-    [resources],
-  )
+  const personMap = useMemo(() => new Map(resources.map((person) => [person.id, person])), [resources])
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<TeamMember | null>(null)
-  const [form, setForm] = useState({
-    personId: null as string | null,
-    role: '',
-    duty: '',
-    note: '',
-  })
+  const [form, setForm] = useState({ personId: null as string | null, role: '', duty: '', note: '' })
   const [deleting, setDeleting] = useState<TeamMember | null>(null)
 
   const filtered = useMemo(() => {
@@ -49,101 +35,80 @@ export default function TeamPage() {
     })
   }, [members, personMap, search])
 
-  const openCreate = () => {
-    setEditing(null)
-    setForm({ personId: null, role: '', duty: '', note: '' })
-    setModalOpen(true)
-  }
-
   const openEdit = (member: TeamMember) => {
     setEditing(member)
     setForm({ personId: member.personId, role: member.role, duty: member.duty, note: member.note })
-    setModalOpen(true)
   }
 
   const handleSave = async () => {
-    const personId = form.personId
-    if (!personId) {
+    if (!editing) return
+    if (!form.personId) {
       toast.error('请选择或新建资源档案')
       return
     }
-    if (editing) {
-      await updateRecord('teamMembers', editing.id, { ...form, personId })
-      toast.success('团队成员已更新')
-    } else {
-      await createRecord('teamMembers', { ...form, personId, projectId })
-      toast.success('团队成员已添加，档案已同步到资源中心')
-    }
-    setModalOpen(false)
+    await updateRecord('teamMembers', editing.id, { ...form, personId: form.personId })
+    toast.success('团队成员已更新')
+    setEditing(null)
   }
 
-  const columns: Column<TeamMember>[] = [
+  const columns: SpreadsheetColumn<TeamMember>[] = [
     {
-      key: 'name',
+      id: 'personId',
       header: '姓名',
-      width: 130,
-      sortValue: (row) => personMap.get(row.personId)?.name ?? '',
-      render: (row) => (
+      width: 140,
+      required: true,
+      type: 'person',
+      getValue: (row) => row.personId,
+      applyPatch: (value) => ({ personId: String(value ?? '') }),
+      format: (value) => personMap.get(String(value))?.name ?? '',
+      parse: (text) => {
+        const trimmed = text.trim()
+        const found = resources.find(
+          (person) => person.id === trimmed || person.name === trimmed || `${person.name}（${person.organization}）` === trimmed,
+        )
+        if (!found) throw new Error(trimmed ? `资源中心未找到「${trimmed}」` : '请选择资源档案')
+        return found.id
+      },
+      editor: (ctx) => <PersonCellEditor ctx={ctx} source="resource" allowCreate />,
+      render: (value) => (
         <span className="font-medium text-slate-800 dark:text-slate-100">
-          {personMap.get(row.personId)?.name ?? '（资源档案已删除）'}
+          {personMap.get(String(value))?.name ?? '（资源档案已删除）'}
         </span>
       ),
     },
     {
-      key: 'organization',
+      id: 'organization',
       header: '单位 / 岗位',
-      width: 180,
-      render: (row) => {
+      width: 190,
+      readOnly: true,
+      getValue: (row) => {
         const person = personMap.get(row.personId)
-        return person
-          ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}`
-          : '—'
+        return person ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}` : '—'
       },
     },
+    { id: 'role', header: '角色', width: 140 },
+    { id: 'duty', header: '分工', width: 240, type: 'textarea' },
+    { id: 'note', header: '备注', width: 220, type: 'textarea' },
     {
-      key: 'role',
-      header: '角色',
-      width: 120,
-      sortValue: (row) => row.role,
-      render: (row) => row.role || '—',
-    },
-    {
-      key: 'duty',
-      header: '分工',
-      render: (row) => <span className="truncate">{row.duty || '—'}</span>,
-    },
-    {
-      key: 'phone',
+      id: 'phone',
       header: '联系方式',
-      width: 130,
-      render: (row) => personMap.get(row.personId)?.phone || '—',
+      width: 140,
+      readOnly: true,
+      getValue: (row) => personMap.get(row.personId)?.phone || '—',
     },
     {
-      key: 'actions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(row)}
-          >
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="移除"
-            aria-label="移除"
-            onClick={() => setDeleting(row)}
-          >
+          <Button variant="ghost" size="icon-sm" title="移除" aria-label="移除" onClick={() => setDeleting(row)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -157,53 +122,50 @@ export default function TeamPage() {
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">团队管理</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            记录本项目的实施团队成员（档案来自资源中心，可在此直接新建）
+            记录本项目的实施团队成员（档案来自资源中心，可在此直接选择或新建）
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="搜索成员…"
-            className="w-48"
-          />
-          <Button variant="primary" onClick={openCreate}>
+          <SearchInput value={search} onChange={setSearch} placeholder="搜索成员…" className="w-48" />
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             添加成员
           </Button>
         </div>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<TeamMember>
+        tableId={`project:${projectId}:team`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<UserRound className="h-5 w-5" />}
-            title={members.length === 0 ? '还没有团队成员' : '没有匹配的成员'}
-            description="添加实施团队成员，记录每个人在本项目中的角色与分工。"
-            action={
-              members.length === 0 ? (
-                <Button variant="primary" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加成员
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        createDefaults={() => ({ personId: '', role: '', duty: '', note: '' })}
+        normalizeCreate={(draft) => ({
+          personId: draft.personId,
+          role: draft.role,
+          duty: draft.duty,
+          note: draft.note,
+          projectId,
+        })}
+        {...collectionGridProps('teamMembers')}
+        onDeleteRows={async (rows) => deleteRowsWithUndo('teamMembers', rows)}
+        deleteConfirm={{
+          title: '批量移除团队成员',
+          description: (count) => `确认从本项目移除选中的 ${count} 名成员吗？不会删除资源中心档案，移除后可在表格内按 Ctrl+Z 撤销。`,
+          confirmText: '移除',
+        }}
+        emptyText="还没有团队成员，点击下方“新增一行”添加成员"
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? '编辑团队成员' : '添加团队成员'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑团队成员"
         size="md"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
               保存
             </Button>
@@ -221,26 +183,14 @@ export default function TeamPage() {
           </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="角色">
-              <Input
-                value={form.role}
-                onChange={(event) => setForm({ ...form, role: event.target.value })}
-                placeholder="如：开发 / 测试 / 实施 / 产品"
-              />
+              <Input value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} />
             </Field>
             <Field label="分工">
-              <Input
-                value={form.duty}
-                onChange={(event) => setForm({ ...form, duty: event.target.value })}
-                placeholder="负责的范围或模块"
-              />
+              <Input value={form.duty} onChange={(event) => setForm({ ...form, duty: event.target.value })} />
             </Field>
           </div>
           <Field label="备注">
-            <Textarea
-              rows={2}
-              value={form.note}
-              onChange={(event) => setForm({ ...form, note: event.target.value })}
-            />
+            <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
         </div>
       </Modal>

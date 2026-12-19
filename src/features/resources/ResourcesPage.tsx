@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Copy, ExternalLink, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Input,
   Modal,
@@ -14,21 +13,13 @@ import {
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { deleteRecord, updateRecord } from '@/db/repo'
 import { RESOURCE_TYPE_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import type { ProjectResource, ResourceType } from '@/types/models'
-
-const EMPTY = {
-  type: 'link' as ResourceType,
-  name: '',
-  username: '',
-  password: '',
-  url: '',
-  note: '',
-  deliverableId: null as string | null,
-}
 
 function copyText(text: string, label: string) {
   if (!text) return
@@ -42,17 +33,26 @@ export default function ResourcesPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const resources = useLiveRecords('projectResources', projectId)
   const deliverables = useLiveRecords('deliverables', projectId)
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState<'all' | ResourceType>('all')
   const [revealed, setRevealed] = useState<Record<string, boolean>>({})
-  const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ProjectResource | null>(null)
-  const [form, setForm] = useState(EMPTY)
+  const [form, setForm] = useState({
+    type: 'link' as ResourceType,
+    name: '',
+    username: '',
+    password: '',
+    url: '',
+    note: '',
+    deliverableId: null as string | null,
+  })
   const [deleting, setDeleting] = useState<ProjectResource | null>(null)
 
-  const deliverableMap = useMemo(
-    () => new Map(deliverables.map((item) => [item.id, item])),
+  const deliverableMap = useMemo(() => new Map(deliverables.map((item) => [item.id, item])), [deliverables])
+  const deliverableOptions = useMemo(
+    () => deliverables.map((item) => ({ value: item.id, label: item.name })),
     [deliverables],
   )
   const filtered = useMemo(() => {
@@ -60,17 +60,9 @@ export default function ResourcesPage() {
     return resources.filter((item) => {
       if (typeFilter !== 'all' && item.type !== typeFilter) return false
       if (!keyword) return true
-      return `${item.name} ${item.username} ${item.url} ${item.note}`
-        .toLowerCase()
-        .includes(keyword)
+      return `${item.name} ${item.username} ${item.url} ${item.note}`.toLowerCase().includes(keyword)
     })
   }, [resources, search, typeFilter])
-
-  const openCreate = () => {
-    setEditing(null)
-    setForm(EMPTY)
-    setModalOpen(true)
-  }
 
   const openEdit = (item: ProjectResource) => {
     setEditing(item)
@@ -83,172 +75,165 @@ export default function ResourcesPage() {
       note: item.note,
       deliverableId: item.deliverableId,
     })
-    setModalOpen(true)
   }
 
   const handleSave = async () => {
+    if (!editing) return
     if (!form.name.trim()) {
       toast.error('请填写资料名称')
       return
     }
-    try {
-      if (editing) {
-        await updateRecord('projectResources', editing.id, { ...form, name: form.name.trim() })
-        toast.success('项目资料已更新')
-      } else {
-        await createRecord('projectResources', { ...form, name: form.name.trim(), projectId })
-        toast.success('项目资料已添加')
-      }
-      setModalOpen(false)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '保存失败')
-    }
+    await updateRecord('projectResources', editing.id, { ...form, name: form.name.trim() })
+    toast.success('项目资料已更新')
+    setEditing(null)
   }
 
-  const columns: Column<ProjectResource>[] = [
+  const columns: SpreadsheetColumn<ProjectResource>[] = [
     {
-      key: 'name',
+      id: 'name',
       header: '名称',
-      width: 'minmax(140px,1.1fr)',
-      sortValue: (row) => row.name,
-      render: (row) => (
-        <div className="flex items-center gap-1.5">
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-            {row.name}
-          </span>
+      width: 200,
+      required: true,
+      render: (value, row) => (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
           {row.type === 'account' && <KeyRound className="h-3 w-3 shrink-0 text-amber-500" />}
         </div>
       ),
     },
     {
-      key: 'type',
+      id: 'type',
       header: '类型',
-      width: 88,
-      sortValue: (row) => row.type,
-      render: (row) => (
-        <Badge tone={optionTone(RESOURCE_TYPE_OPTIONS, row.type)}>
-          {optionLabel(RESOURCE_TYPE_OPTIONS, row.type)}
+      width: 110,
+      type: 'select',
+      options: RESOURCE_TYPE_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(RESOURCE_TYPE_OPTIONS, value as ResourceType)}>
+          {optionLabel(RESOURCE_TYPE_OPTIONS, value as string)}
         </Badge>
       ),
     },
     {
-      key: 'username',
+      id: 'username',
       header: '账号',
-      width: 150,
-      render: (row) =>
-        row.username ? (
-          <button
-            type="button"
-            className="flex max-w-full cursor-pointer items-center gap-1 truncate text-left hover:text-blue-600"
-            title="点击复制"
-            onClick={(event) => {
-              event.stopPropagation()
-              copyText(row.username, '账号')
-            }}
-          >
-            <span className="truncate">{row.username}</span>
-            <Copy className="h-3 w-3 shrink-0 opacity-50" />
-          </button>
-        ) : (
-          <span className="text-slate-400">—</span>
-        ),
+      width: 170,
+      render: (value) => {
+        const text = String(value ?? '')
+        if (!text) return null
+        return (
+          <div className="flex min-w-0 items-center gap-1">
+            <span className="truncate">{text}</span>
+            <button
+              type="button"
+              title="复制账号"
+              aria-label="复制账号"
+              data-no-cell
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                copyText(text, '账号')
+              }}
+              className="shrink-0 cursor-pointer rounded p-0.5 text-slate-400 hover:text-blue-600"
+            >
+              <Copy className="h-3 w-3" />
+            </button>
+          </div>
+        )
+      },
     },
     {
-      key: 'password',
+      id: 'password',
       header: '密码',
-      width: 150,
-      render: (row) =>
-        row.password ? (
-          <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
-            <span className="max-w-[96px] truncate font-mono text-xs">
-              {revealed[row.id] ? row.password : '••••••••'}
+      width: 180,
+      render: (value, row) => {
+        const text = String(value ?? '')
+        if (!text) return null
+        return (
+          <div className="flex min-w-0 items-center gap-1" data-no-cell>
+            <span className="max-w-[90px] truncate font-mono text-xs">
+              {revealed[row.id] ? text : '••••••••'}
             </span>
             <button
               type="button"
               title={revealed[row.id] ? '隐藏密码' : '显示密码'}
               aria-label={revealed[row.id] ? '隐藏密码' : '显示密码'}
+              data-no-cell
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                setRevealed((prev) => ({ ...prev, [row.id]: !prev[row.id] }))
+              }}
               className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              onClick={() => setRevealed((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
             >
-              {revealed[row.id] ? (
-                <EyeOff className="h-3.5 w-3.5" />
-              ) : (
-                <Eye className="h-3.5 w-3.5" />
-              )}
+              {revealed[row.id] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             </button>
             <button
               type="button"
               title="复制密码"
               aria-label="复制密码"
+              data-no-cell
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                copyText(text, '密码')
+              }}
               className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              onClick={() => copyText(row.password, '密码')}
             >
               <Copy className="h-3.5 w-3.5" />
             </button>
           </div>
-        ) : (
-          <span className="text-slate-400">—</span>
-        ),
+        )
+      },
     },
     {
-      key: 'url',
+      id: 'url',
       header: '链接',
-      width: 'minmax(120px,1fr)',
-      render: (row) =>
-        row.url ? (
+      width: 240,
+      render: (value) => {
+        const text = String(value ?? '')
+        if (!text) return null
+        return (
           <a
-            href={row.url}
+            href={text}
             target="_blank"
             rel="noreferrer noopener"
+            data-no-cell
+            onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             className="inline-flex max-w-full items-center gap-1 truncate text-blue-600 hover:underline dark:text-blue-400"
           >
-            <span className="truncate">{row.url.replace(/^https?:\/\//, '')}</span>
+            <span className="truncate">{text.replace(/^https?:\/\//, '')}</span>
             <ExternalLink className="h-3 w-3 shrink-0" />
           </a>
-        ) : (
-          <span className="text-slate-400">—</span>
-        ),
+        )
+      },
     },
+    { id: 'note', header: '备注', width: 200, type: 'textarea' },
     {
-      key: 'note',
-      header: '备注',
-      width: 140,
-      render: (row) => <span className="truncate">{row.note || '—'}</span>,
-    },
-    {
-      key: 'deliverable',
+      id: 'deliverableId',
       header: '关联交付物',
-      width: 120,
-      render: (row) =>
-        row.deliverableId ? (deliverableMap.get(row.deliverableId)?.name ?? '—') : '—',
+      width: 160,
+      type: 'select',
+      options: deliverableOptions,
+      allowEmpty: true,
+      getValue: (row) => row.deliverableId ?? '',
+      applyPatch: (value) => ({ deliverableId: value ? String(value) : null }),
+      format: (value) => (value ? (deliverableMap.get(String(value))?.name ?? '') : ''),
     },
     {
-      key: 'actions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(row)}
-          >
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="删除"
-            aria-label="删除"
-            onClick={() => setDeleting(row)}
-          >
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -266,12 +251,7 @@ export default function ResourcesPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="搜索资料…"
-            className="w-44"
-          />
+          <SearchInput value={search} onChange={setSearch} placeholder="搜索资料…" className="w-44" />
           <Select
             value={typeFilter}
             onChange={(event) => setTypeFilter(event.target.value as 'all' | ResourceType)}
@@ -284,43 +264,46 @@ export default function ResourcesPage() {
               </option>
             ))}
           </Select>
-          <Button variant="primary" onClick={openCreate}>
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             添加资料
           </Button>
         </div>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<ProjectResource>
+        tableId={`project:${projectId}:projectResources`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<KeyRound className="h-5 w-5" />}
-            title={resources.length === 0 ? '还没有项目资料' : '没有匹配的资料'}
-            description="把散落在聊天记录里的账号密码、共享文档链接统一归口到这里。"
-            action={
-              resources.length === 0 ? (
-                <Button variant="primary" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加资料
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        createDefaults={() => ({
+          type: 'link',
+          name: '',
+          username: '',
+          password: '',
+          url: '',
+          note: '',
+          deliverableId: null,
+        })}
+        normalizeCreate={(draft) => ({ ...draft, name: draft.name.trim(), deliverableId: draft.deliverableId || null, projectId })}
+        {...collectionGridProps('projectResources')}
+        onDeleteRows={async (rows) => deleteRowsWithUndo('projectResources', rows)}
+        deleteConfirm={{
+          title: '批量删除项目资料',
+          description: (count) => `确认删除选中的 ${count} 条项目资料吗？如为文档链接，归档库中的汇总条目也会同步移除，删除后可撤销。`,
+        }}
+        emptyText="还没有项目资料，点击下方“新增一行”添加"
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? '编辑项目资料' : '添加项目资料'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑项目资料"
         size="md"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
               保存
             </Button>
@@ -342,47 +325,31 @@ export default function ResourcesPage() {
               </Select>
             </Field>
             <Field label="名称" required className="sm:col-span-2">
-              <Input
-                autoFocus
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-                placeholder="如：测试环境管理后台 / 客户共享文档"
-              />
+              <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             </Field>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="账号">
-              <Input
-                value={form.username}
-                onChange={(event) => setForm({ ...form, username: event.target.value })}
-                autoComplete="off"
-              />
+              <Input value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} autoComplete="off" />
             </Field>
             <Field label="密码">
               <Input
                 type="text"
                 value={form.password}
                 onChange={(event) => setForm({ ...form, password: event.target.value })}
-                placeholder="保存在本地数据库，云端仅存加密密文"
                 autoComplete="off"
                 className="font-mono"
               />
             </Field>
           </div>
           <Field label="链接">
-            <Input
-              value={form.url}
-              onChange={(event) => setForm({ ...form, url: event.target.value })}
-              placeholder="https://…"
-            />
+            <Input value={form.url} onChange={(event) => setForm({ ...form, url: event.target.value })} placeholder="https://…" />
           </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="关联交付物">
               <Select
                 value={form.deliverableId ?? ''}
-                onChange={(event) =>
-                  setForm({ ...form, deliverableId: event.target.value || null })
-                }
+                onChange={(event) => setForm({ ...form, deliverableId: event.target.value || null })}
               >
                 <option value="">不关联</option>
                 {deliverables.map((item) => (
@@ -392,12 +359,8 @@ export default function ResourcesPage() {
                 ))}
               </Select>
             </Field>
-            <Field label="备注" className="sm:col-span-1">
-              <Textarea
-                rows={2}
-                value={form.note}
-                onChange={(event) => setForm({ ...form, note: event.target.value })}
-              />
+            <Field label="备注">
+              <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
             </Field>
           </div>
         </div>

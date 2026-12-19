@@ -1,7 +1,11 @@
 import { create } from 'zustand'
 import { db } from '@/db/db'
 import { createRecord, deleteRecord, getLocalSettings, updateRecord } from '@/db/repo'
-import { applyChangeSet, undoOperationLog } from '@/ai/changeset'
+import {
+  applyChangeSet,
+  undoOperationLog,
+  type ConflictResolutionMap,
+} from '@/ai/changeset'
 import { runAgent, type OpenAIMessage } from '@/ai/client'
 import { buildSystemPrompt, type AIContextInfo } from '@/ai/prompt'
 import type { ParsedFile } from '@/ai/parsers'
@@ -21,9 +25,14 @@ interface AiState {
   deleteConversation: (id: string) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
   send: (text: string, files?: ParsedFile[]) => Promise<void>
-  confirmChangeSet: (conversationId: string, messageId: string, changeSet: ChangeSet) => Promise<void>
+  confirmChangeSet: (
+    conversationId: string,
+    messageId: string,
+    changeSet: ChangeSet,
+    resolutions?: ConflictResolutionMap,
+  ) => Promise<void>
   discardChangeSet: (conversationId: string, messageId: string) => Promise<void>
-  undoLog: (logId: string) => Promise<void>
+  undoLog: (logId: string, resolutions?: ConflictResolutionMap) => Promise<void>
 }
 
 function currentRouteContext(): { currentProjectId: string | null; currentPage: string } {
@@ -231,8 +240,8 @@ export const useAiStore = create<AiState>((set, get) => ({
     }
   },
 
-  confirmChangeSet: async (conversationId, messageId, changeSet) => {
-    const log = await applyChangeSet(changeSet)
+  confirmChangeSet: async (conversationId, messageId, changeSet, resolutions) => {
+    const log = await applyChangeSet(changeSet, resolutions)
     const conversation = await db.aiConversations.get(conversationId)
     if (!conversation) return
     const messages = conversation.messages.map((message) => {
@@ -258,8 +267,8 @@ export const useAiStore = create<AiState>((set, get) => ({
     await updateRecord('aiConversations', conversationId, { messages })
   },
 
-  undoLog: async (logId) => {
-    await undoOperationLog(logId)
+  undoLog: async (logId, resolutions) => {
+    await undoOperationLog(logId, resolutions)
     const conversations = (await db.aiConversations.toArray()).filter((c) => !c.deleted)
     for (const conversation of conversations) {
       let changed = false

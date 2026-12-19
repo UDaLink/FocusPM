@@ -1,11 +1,23 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { BookOpenCheck, Save } from 'lucide-react'
-import { Button, Card, Field, PageHeader, Select, Textarea } from '@/components/ui'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  Button,
+  ConfirmDialog,
+  Field,
+  Modal,
+  PageHeader,
+  Select,
+  Textarea,
+} from '@/components/ui'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, updateRecord } from '@/db/repo'
+import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
 import { fmtDateTime } from '@/lib/utils'
+import type { Retrospective } from '@/types/models'
 
 interface RetroForm {
   good: string
@@ -36,66 +48,66 @@ export default function RetrospectivePage() {
   const retrospectives = useLiveRecords('retrospectives', projectId)
   const templates = useLiveRecords('templates')
   const retroTemplates = templates.filter((template) => template.category === 'retrospective')
-  const retro = useMemo(
-    () => [...retrospectives].sort((a, b) => b.updatedAt - a.updatedAt)[0],
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+
+  const rows = useMemo(
+    () => [...retrospectives].sort((a, b) => b.updatedAt - a.updatedAt),
     [retrospectives],
   )
 
+  const [editing, setEditing] = useState<Retrospective | null>(null)
   const [form, setForm] = useState<RetroForm>(EMPTY)
-  const [initializedId, setInitializedId] = useState<string | null>(null)
+  const [modalOpen, setModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [templateId, setTemplateId] = useState('')
+  const [deleting, setDeleting] = useState<Retrospective | null>(null)
 
-  useEffect(() => {
-    if (retro && retro.id !== initializedId) {
-      setForm({
-        good: retro.good,
-        bad: retro.bad,
-        improvements: retro.improvements,
-        reusable: retro.reusable,
-      })
-      setInitializedId(retro.id)
-    }
-    if (!retro && initializedId !== 'none') {
-      setForm(EMPTY)
-      setInitializedId('none')
-    }
-  }, [retro, initializedId])
-
-  const dirty = retro
-    ? retro.good !== form.good ||
-      retro.bad !== form.bad ||
-      retro.improvements !== form.improvements ||
-      retro.reusable !== form.reusable
-    : Object.values(form).some((value) => value.trim())
+  const openEdit = (retro: Retrospective) => {
+    setEditing(retro)
+    setForm({
+      good: retro.good,
+      bad: retro.bad,
+      improvements: retro.improvements,
+      reusable: retro.reusable,
+    })
+    setModalOpen(true)
+  }
 
   const handleTemplate = (id: string) => {
     setTemplateId(id)
     const template = retroTemplates.find((item) => item.id === id)
     if (!template) return
     const parsed = applyRetroTemplate(template.content)
+    const target = rows[0] ?? null
+    setEditing(target)
+    const base: RetroForm = target
+      ? { good: target.good, bad: target.bad, improvements: target.improvements, reusable: target.reusable }
+      : { ...EMPTY }
     if (Object.keys(parsed).length === 0) {
-      setForm((prev) => ({ ...prev, good: prev.good ? `${prev.good}\n\n${template.content}` : template.content }))
-      return
+      setForm({ ...base, good: base.good ? `${base.good}\n\n${template.content}` : template.content })
+    } else {
+      setForm({
+        good: parsed.good ?? base.good,
+        bad: parsed.bad ?? base.bad,
+        improvements: parsed.improvements ?? base.improvements,
+        reusable: parsed.reusable ?? base.reusable,
+      })
     }
-    setForm((prev) => ({
-      good: parsed.good ?? prev.good,
-      bad: parsed.bad ?? prev.bad,
-      improvements: parsed.improvements ?? prev.improvements,
-      reusable: parsed.reusable ?? prev.reusable,
-    }))
-    toast.success(`已套用模板「${template.name}」`)
+    setModalOpen(true)
+    setTemplateId('')
   }
 
   const handleSave = async () => {
     setSaving(true)
     try {
-      if (retro) {
-        await updateRecord('retrospectives', retro.id, form)
+      if (editing) {
+        await updateRecord('retrospectives', editing.id, form)
+        toast.success('复盘已更新')
       } else {
         await createRecord('retrospectives', { ...form, projectId })
+        toast.success('复盘已创建')
       }
-      toast.success('复盘已保存')
+      setModalOpen(false)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '保存失败')
     } finally {
@@ -103,18 +115,51 @@ export default function RetrospectivePage() {
     }
   }
 
-  const fields: Array<{ key: keyof RetroForm; label: string; placeholder: string }> = [
-    { key: 'good', label: '做得好的地方', placeholder: '哪些做法有效？哪些协作顺畅？' },
-    { key: 'bad', label: '踩坑 / 不足', placeholder: '哪些环节出了问题？根因是什么？' },
-    { key: 'improvements', label: '改进措施', placeholder: '下次如何避免？具体改什么、谁来改？' },
-    { key: 'reusable', label: '可复用经验', placeholder: '沉淀为 checklist、模板或方法，下次直接套用' },
+  const columns: SpreadsheetColumn<Retrospective>[] = [
+    { id: 'good', header: '做得好的地方', width: 300, type: 'textarea' },
+    { id: 'bad', header: '踩坑 / 不足', width: 300, type: 'textarea' },
+    { id: 'improvements', header: '改进措施', width: 300, type: 'textarea' },
+    { id: 'reusable', header: '可复用经验', width: 300, type: 'textarea' },
+    {
+      id: 'updatedAt',
+      header: '更新时间',
+      width: 110,
+      readOnly: true,
+      getValue: (row) => row.updatedAt,
+      format: (value) => fmtDateTime(value as number | string | null | undefined),
+      render: (value) => (
+        <span className="text-xs text-slate-400">{fmtDateTime(value as number | string | null | undefined)}</span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '操作',
+      width: 84,
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      ),
+    },
   ]
 
   return (
     <div>
       <PageHeader
         title="项目复盘"
-        description={retro ? `最近保存：${fmtDateTime(retro.updatedAt)}` : '项目结束或阶段性节点花 10 分钟复盘，沉淀可复用经验'}
+        description={
+          rows[0]
+            ? `最近保存：${fmtDateTime(rows[0].updatedAt)} · 可直接在表格中编辑，自动保存`
+            : '项目结束或阶段性节点花 10 分钟复盘，沉淀可复用经验；可直接在表格中填写'
+        }
         actions={
           <div className="flex items-center gap-2">
             {retroTemplates.length > 0 && (
@@ -131,24 +176,61 @@ export default function RetrospectivePage() {
                 ))}
               </Select>
             )}
-            <Button variant="primary" disabled={saving || !dirty} onClick={() => void handleSave()}>
-              <Save className="h-3.5 w-3.5" />
-              {saving ? '保存中…' : retro ? '保存复盘' : '创建复盘'}
+            <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
+              <Plus className="h-3.5 w-3.5" />
+              新建复盘
             </Button>
           </div>
         }
       />
 
-      <Card className="p-2">
-        {retro && (
-          <div className="mb-1 flex items-center gap-1.5 px-3 pt-2 text-xs text-slate-400">
-            <BookOpenCheck className="h-3.5 w-3.5" />
-            本项目已有复盘记录，修改后记得保存
-          </div>
-        )}
-        <div className="grid grid-cols-1 gap-x-4 gap-y-4 p-3 lg:grid-cols-2">
-          {fields.map((field, index) => (
-            <Field key={field.key} label={`${index + 1}. ${field.label}`}>
+      <SpreadsheetGrid<Retrospective>
+        tableId={`project:${projectId}:retrospectives`}
+        gridRef={gridRef}
+        rows={rows}
+        getRowId={(row) => row.id}
+        columns={columns}
+        createDefaults={() => ({ ...EMPTY })}
+        normalizeCreate={(draft) => ({
+          good: draft.good ?? '',
+          bad: draft.bad ?? '',
+          improvements: draft.improvements ?? '',
+          reusable: draft.reusable ?? '',
+          projectId,
+        })}
+        {...collectionGridProps('retrospectives')}
+        onDeleteRows={async (selected) => deleteRowsWithUndo('retrospectives', selected)}
+        deleteConfirm={{
+          title: '批量删除复盘',
+          description: (count) => `确认删除选中的 ${count} 条复盘记录吗？删除后可在表格内按 Ctrl+Z 撤销。`,
+        }}
+        emptyText="还没有复盘记录，点击下方“新增一行”开始填写"
+      />
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? '编辑复盘' : '新建复盘'}
+        size="lg"
+        footer={
+          <>
+            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
+              {saving ? '保存中…' : '保存'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-x-4 gap-y-4 lg:grid-cols-2">
+          {(
+            [
+              { key: 'good', label: '1. 做得好的地方', placeholder: '哪些做法有效？哪些协作顺畅？' },
+              { key: 'bad', label: '2. 踩坑 / 不足', placeholder: '哪些环节出了问题？根因是什么？' },
+              { key: 'improvements', label: '3. 改进措施', placeholder: '下次如何避免？具体改什么、谁来改？' },
+              { key: 'reusable', label: '4. 可复用经验', placeholder: '沉淀为 checklist、模板或方法，下次直接套用' },
+            ] as Array<{ key: keyof RetroForm; label: string; placeholder: string }>
+          ).map((field) => (
+            <Field key={field.key} label={field.label}>
               <Textarea
                 rows={7}
                 value={form[field.key]}
@@ -158,7 +240,20 @@ export default function RetrospectivePage() {
             </Field>
           ))}
         </div>
-      </Card>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="删除复盘"
+        description="确定删除这条复盘记录吗？"
+        confirmText="删除"
+        danger
+        onClose={() => setDeleting(null)}
+        onConfirm={async () => {
+          if (deleting) await deleteRecord('retrospectives', deleting.id)
+          setDeleting(null)
+        }}
+      />
     </div>
   )
 }

@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Pencil, Plus, Trash2, Users } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Input,
   Modal,
@@ -12,13 +11,18 @@ import {
   SearchInput,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps } from '@/components/grid/collection'
+import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, deletePersonCascade, personCollection, updateRecord } from '@/db/repo'
-import { fmtDate } from '@/lib/utils'
+import {
+  bulkRestoreRecords,
+  deletePersonCascade,
+  personCollection,
+  updateRecord,
+} from '@/db/repo'
+import { fmtDateTime } from '@/lib/utils'
 import type { PersonProfile, PersonSource } from '@/types/models'
-
-const EMPTY_FORM = { name: '', organization: '', title: '', phone: '', email: '', note: '' }
 
 const COPY: Record<
   PersonSource,
@@ -27,8 +31,7 @@ const COPY: Record<
     description: string
     addLabel: string
     profileLabel: string
-    emptyTitle: string
-    emptyDescription: string
+    emptyText: string
   }
 > = {
   resource: {
@@ -37,8 +40,7 @@ const COPY: Record<
       '所有项目的团队成员档案；可直接新增，在项目团队管理中新建也会进入这里；删除会同步清理所有项目引用',
     addLabel: '新增资源档案',
     profileLabel: '资源档案',
-    emptyTitle: '还没有资源档案',
-    emptyDescription: '在项目团队管理中登记成员，或直接在这里新增资源档案。',
+    emptyText: '还没有资源档案，点击下方“新增一行”添加',
   },
   customer: {
     title: '客户中心',
@@ -46,10 +48,11 @@ const COPY: Record<
       '所有项目的客户及相关方档案；可直接新增，在项目相关方管理中新建也会进入这里；删除会同步清理所有项目引用',
     addLabel: '新增客户档案',
     profileLabel: '客户档案',
-    emptyTitle: '还没有客户档案',
-    emptyDescription: '在项目相关方管理中登记相关方，或直接在这里新增客户档案。',
+    emptyText: '还没有客户档案，点击下方“新增一行”添加',
   },
 }
+
+const EMPTY_FORM = { name: '', organization: '', title: '', phone: '', email: '', note: '' }
 
 export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
   const copy = COPY[kind]
@@ -62,9 +65,9 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
   const risks = useLiveRecords('risks')
   const issues = useLiveRecords('issues')
   const meetings = useLiveRecords('meetings')
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<PersonProfile | null>(null)
   const [form, setForm] = useState(EMPTY_FORM)
   const [deleting, setDeleting] = useState<PersonProfile | null>(null)
@@ -102,12 +105,6 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
     return [...rows].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   }, [people, search])
 
-  const openCreate = () => {
-    setEditing(null)
-    setForm(EMPTY_FORM)
-    setModalOpen(true)
-  }
-
   const openEdit = (person: PersonProfile) => {
     setEditing(person)
     setForm({
@@ -118,98 +115,98 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
       email: person.email,
       note: person.note,
     })
-    setModalOpen(true)
   }
 
   const handleSave = async () => {
+    if (!editing) return
     if (!form.name.trim()) {
       toast.error('请填写姓名')
       return
     }
-    try {
-      if (editing) {
-        await updateRecord(collection, editing.id, { ...form, name: form.name.trim() })
-        toast.success(`${copy.profileLabel}已更新（已同步到所有引用项目）`)
-      } else {
-        await createRecord(collection, { ...form, name: form.name.trim() })
-        toast.success(`${copy.profileLabel}已添加`)
-      }
-      setModalOpen(false)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '保存失败')
+    await updateRecord(collection, editing.id, { ...form, name: form.name.trim() })
+    toast.success(`${copy.profileLabel}已更新（已同步到所有引用项目）`)
+    setEditing(null)
+  }
+
+  /** 批量删除：快照被删档案及其全部项目引用，供 Ctrl+Z 完整恢复 */
+  const handleDeleteRows = async (rows: PersonProfile[]): Promise<GridUndoAction | void> => {
+    const ids = rows.map((row) => row.id)
+    const idSet = new Set(ids)
+    const snaps: Array<{ collection: 'resources' | 'customers' | 'teamMembers' | 'stakeholders' | 'scopeNodes' | 'scheduleItems' | 'risks' | 'issues' | 'meetings'; rows: any[] }> = []
+    const profileSnap = rows.map((row) => ({ ...row }))
+    snaps.push({ collection, rows: profileSnap })
+    const live = <T extends { deleted?: boolean; id: string }>(list: T[]) => list.filter((row) => !row.deleted)
+    const relatedTeam = live(teamMembers).filter((row) => idSet.has(row.personId ?? ''))
+    if (relatedTeam.length) snaps.push({ collection: 'teamMembers', rows: relatedTeam.map((row) => ({ ...row })) })
+    const relatedStakeholders = live(stakeholders).filter((row) => idSet.has(row.personId ?? ''))
+    if (relatedStakeholders.length) snaps.push({ collection: 'stakeholders', rows: relatedStakeholders.map((row) => ({ ...row })) })
+    const relatedScope = live(scopeNodes).filter((row) => row.ownerId && idSet.has(row.ownerId))
+    if (relatedScope.length) snaps.push({ collection: 'scopeNodes', rows: relatedScope.map((row) => ({ ...row })) })
+    const relatedSchedule = live(scheduleItems).filter((row) => row.ownerId && idSet.has(row.ownerId))
+    if (relatedSchedule.length) snaps.push({ collection: 'scheduleItems', rows: relatedSchedule.map((row) => ({ ...row })) })
+    const relatedRisks = live(risks).filter((row) => row.ownerId && idSet.has(row.ownerId))
+    if (relatedRisks.length) snaps.push({ collection: 'risks', rows: relatedRisks.map((row) => ({ ...row })) })
+    const relatedIssues = live(issues).filter((row) => row.ownerId && idSet.has(row.ownerId))
+    if (relatedIssues.length) snaps.push({ collection: 'issues', rows: relatedIssues.map((row) => ({ ...row })) })
+    const relatedMeetings = live(meetings).filter(
+      (row) => row.attendeeIds.some((id) => idSet.has(id)) || row.actionItems.some((item) => item.ownerId && idSet.has(item.ownerId)),
+    )
+    if (relatedMeetings.length) snaps.push({ collection: 'meetings', rows: relatedMeetings.map((row) => ({ ...row })) })
+
+    for (const id of ids) await deletePersonCascade(kind, id)
+    return {
+      label: `删除 ${ids.length} 条${copy.profileLabel}`,
+      undo: async () => {
+        for (const snap of snaps) {
+          await bulkRestoreRecords(snap.collection, snap.rows as never[])
+        }
+      },
+      redo: async () => {
+        for (const id of ids) await deletePersonCascade(kind, id)
+      },
     }
   }
 
-  const columns: Column<PersonProfile>[] = [
+  const columns: SpreadsheetColumn<PersonProfile>[] = [
+    { id: 'name', header: '姓名', width: 130, required: true },
+    { id: 'organization', header: '单位 / 部门', width: 180 },
+    { id: 'title', header: '岗位', width: 130 },
+    { id: 'phone', header: '电话', width: 140 },
+    { id: 'email', header: '邮箱', width: 180 },
+    { id: 'note', header: '备注', width: 200, type: 'textarea', defaultHidden: true },
     {
-      key: 'name',
-      header: '姓名',
-      width: 130,
-      sortValue: (row) => row.name,
-      render: (row) => (
-        <span className="font-medium text-slate-800 dark:text-slate-100">{row.name}</span>
-      ),
-    },
-    {
-      key: 'organization',
-      header: '单位 / 部门',
-      width: 180,
-      sortValue: (row) => row.organization,
-      render: (row) => row.organization || '—',
-    },
-    { key: 'title', header: '岗位', width: 130, render: (row) => row.title || '—' },
-    { key: 'phone', header: '电话', width: 140, render: (row) => row.phone || '—' },
-    {
-      key: 'email',
-      header: '邮箱',
-      width: 180,
-      render: (row) => <span className="truncate">{row.email || '—'}</span>,
-    },
-    {
-      key: 'refs',
+      id: 'refs',
       header: '项目引用',
-      width: 90,
+      width: 96,
+      readOnly: true,
       align: 'center',
-      sortValue: (row) => referenceCount(row.id),
-      render: (row) => <span className="text-xs text-slate-500">{referenceCount(row.id)} 处</span>,
+      getValue: (row) => referenceCount(row.id),
+      render: (value) => <span className="text-xs text-slate-500">{Number(value ?? 0)} 处</span>,
     },
     {
-      key: 'updatedAt',
+      id: 'updatedAt',
       header: '更新时间',
       width: 110,
-      sortValue: (row) => row.updatedAt,
-      render: (row) => (
-        <span className="text-xs text-slate-400">
-          {fmtDate(new Date(row.updatedAt).toISOString())}
-        </span>
+      readOnly: true,
+      getValue: (row) => row.updatedAt,
+      format: (value) => fmtDateTime(value as number | string | null | undefined),
+      render: (value) => (
+        <span className="text-xs text-slate-400">{fmtDateTime(value as number | string | null | undefined)}</span>
       ),
     },
     {
-      key: 'actions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(row)}
-          >
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="删除"
-            aria-label="删除"
-            onClick={() => setDeleting(row)}
-          >
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -223,7 +220,7 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
         title={copy.title}
         description={copy.description}
         actions={
-          <Button variant="primary" onClick={openCreate}>
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             {copy.addLabel}
           </Button>
@@ -240,30 +237,33 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
         />
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<PersonProfile>
+        tableId={`directory:${kind}`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<Users className="h-5 w-5" />}
-            title={people.length === 0 ? copy.emptyTitle : '没有匹配的档案'}
-            description={people.length === 0 ? copy.emptyDescription : '试试更换搜索关键词。'}
-          />
-        }
+        createDefaults={() => ({ name: '', organization: '', title: '', phone: '', email: '', note: '' })}
+        normalizeCreate={(draft) => ({ ...draft, name: draft.name.trim() })}
+        {...collectionGridProps(collection)}
+        onDeleteRows={handleDeleteRows}
+        deleteConfirm={{
+          title: `批量删除${copy.profileLabel}`,
+          description: (count) => `确认删除选中的 ${count} 条${copy.profileLabel}吗？会同步清理所有项目中的团队成员/相关方、负责人及会议引用，删除后可在表格内按 Ctrl+Z 撤销。`,
+        }}
+        emptyText={copy.emptyText}
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? `编辑${copy.profileLabel}` : copy.addLabel}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title={`编辑${copy.profileLabel}`}
         size="md"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
-              {editing ? '保存修改' : '保存'}
+              保存修改
             </Button>
           </>
         }
@@ -271,43 +271,23 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="姓名" required>
-              <Input
-                autoFocus
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
+              <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             </Field>
             <Field label="单位 / 部门">
-              <Input
-                value={form.organization}
-                onChange={(event) => setForm({ ...form, organization: event.target.value })}
-              />
+              <Input value={form.organization} onChange={(event) => setForm({ ...form, organization: event.target.value })} />
             </Field>
             <Field label="岗位">
-              <Input
-                value={form.title}
-                onChange={(event) => setForm({ ...form, title: event.target.value })}
-              />
+              <Input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
             </Field>
             <Field label="电话">
-              <Input
-                value={form.phone}
-                onChange={(event) => setForm({ ...form, phone: event.target.value })}
-              />
+              <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
             </Field>
             <Field label="邮箱" className="sm:col-span-2">
-              <Input
-                value={form.email}
-                onChange={(event) => setForm({ ...form, email: event.target.value })}
-              />
+              <Input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </Field>
           </div>
           <Field label="备注">
-            <Textarea
-              rows={2}
-              value={form.note}
-              onChange={(event) => setForm({ ...form, note: event.target.value })}
-            />
+            <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
         </div>
       </Modal>
@@ -318,8 +298,7 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
         description={
           deleting && referenceCount(deleting.id) > 0 ? (
             <span>
-              {copy.profileLabel}「{deleting.name}」被 {referenceCount(deleting.id)}{' '}
-              个项目条目引用。删除后将同时清理所有项目中的团队成员 /
+              {copy.profileLabel}「{deleting.name}」被 {referenceCount(deleting.id)} 个项目条目引用。删除后将同时清理所有项目中的团队成员 /
               相关方、负责人及会议引用，是否继续？
             </span>
           ) : (

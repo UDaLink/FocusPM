@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '@/db/db'
-import { applyChangeSet, undoOperationLog } from '@/ai/changeset'
+import { applyChangeSet, detectChangeSetConflicts, detectUndoConflicts, undoOperationLog } from '@/ai/changeset'
 import type { ChangeItem, ChangeSet } from '@/types/models'
 
 function changeSet(items: ChangeItem[], summary = '测试变更'): ChangeSet {
@@ -225,5 +225,85 @@ describe('AI 变更集：应用与撤销', () => {
     expect((await db.scopeNodes.get('sn1'))?.ownerId).toBe('pe1')
     expect((await db.meetings.get('mt1'))?.attendeeIds).toEqual(['pe1'])
     expect((await db.meetings.get('mt1'))?.actionItems[0]?.ownerId).toBe('pe1')
+  })
+
+  it('字段级冲突：默认保留用户修改、不同字段自动合并，可选应用 AI 修改', async () => {
+    const ts = Date.now()
+    await db.projects.put({
+      id: 'p9',
+      name: '原名称',
+      description: '原描述',
+      status: 'active',
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      pinned: false,
+      lastVisitedAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+      deleted: false,
+    })
+    // AI 基于基线生成：改 name 和 description
+    const set = changeSet([
+      item({
+        kind: 'update',
+        collection: 'projects',
+        recordId: 'p9',
+        before: { name: '原名称', description: '原描述' },
+        after: { name: 'AI 名称', description: 'AI 描述' },
+      }),
+    ])
+    // 用户先把 name 改成自己的名称；description 没动
+    await db.projects.put({ ...(await db.projects.get('p9'))!, name: '我的名称', updatedAt: Date.now() })
+    const conflicts = await detectChangeSetConflicts(set)
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0]).toMatchObject({ field: 'name', mine: '我的名称', ai: 'AI 名称' })
+
+    // 默认 mine：保留用户 name，description 自动合并为 AI 值
+    await applyChangeSet(set)
+    expect((await db.projects.get('p9'))?.name).toBe('我的名称')
+    expect((await db.projects.get('p9'))?.description).toBe('AI 描述')
+
+    // 再应用一次并明确选择 ai：覆盖为 AI 名称
+    await db.projects.put({ ...(await db.projects.get('p9'))!, name: '我的名称2', updatedAt: Date.now() })
+    await applyChangeSet(set, { [conflicts[0].id]: 'ai' })
+    expect((await db.projects.get('p9'))?.name).toBe('AI 名称')
+  })
+
+  it('撤销冲突：AI 写入后用户又改过的字段默认保留用户修改，可选按 AI 撤销', async () => {
+    const ts = Date.now()
+    await db.projects.put({
+      id: 'p10',
+      name: '原名称',
+      description: '原描述',
+      status: 'active',
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      pinned: false,
+      lastVisitedAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+      deleted: false,
+    })
+    const log = await applyChangeSet(
+      changeSet([
+        item({
+          kind: 'update',
+          collection: 'projects',
+          recordId: 'p10',
+          before: { name: '原名称', description: '原描述' },
+          after: { name: 'AI 名称', description: 'AI 描述' },
+        }),
+      ]),
+    )
+    // 用户之后改了 name
+    await db.projects.put({ ...(await db.projects.get('p10'))!, name: '我的名称', updatedAt: Date.now() })
+    const conflicts = await detectUndoConflicts(log)
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0]).toMatchObject({ field: 'name', mine: '我的名称', ai: '原名称' })
+
+    // 默认 mine：保留我的名称，description 自动撤销回原描述
+    await undoOperationLog(log.id)
+    expect((await db.projects.get('p10'))?.name).toBe('我的名称')
+    expect((await db.projects.get('p10'))?.description).toBe('原描述')
   })
 })

@@ -19,6 +19,7 @@ import type {
   ScopeNode,
   Stakeholder,
   TeamMember,
+  TablePreference,
   Template,
 } from '@/types/models'
 
@@ -44,6 +45,7 @@ export const V1_STORES = {
   fileBlobs: 'id, updatedAt',
   syncSnapshots: 'id, createdAt',
   localSettings: 'key',
+  tablePreferences: 'id, updatedAt, deleted',
 }
 
 type MigrationRow = { id: string; updatedAt?: number; deleted?: boolean } & Record<string, any>
@@ -118,6 +120,7 @@ export class FocusPMDatabase extends Dexie {
   manualEvents!: Table<ManualEvent, string>
   aiConversations!: Table<AIConversation, string>
   operationLogs!: Table<OperationLog, string>
+  tablePreferences!: Table<TablePreference, string>
   fileBlobs!: Table<FileBlob, string>
   syncSnapshots!: Table<SyncSnapshot, string>
   localSettings!: Table<LocalSettings, string>
@@ -142,6 +145,14 @@ export class FocusPMDatabase extends Dexie {
           },
         )
       })
+    // v3：新增可同步的表格布局偏好（列宽、显隐、排序）
+    this.version(3).stores({
+      ...V1_STORES,
+      people: null,
+      resources: 'id, updatedAt, deleted',
+      customers: 'id, updatedAt, deleted',
+      tablePreferences: 'id, updatedAt, deleted',
+    })
   }
 }
 

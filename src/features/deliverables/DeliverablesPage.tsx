@@ -1,17 +1,11 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { FileCheck2,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Input,
   Modal,
@@ -19,36 +13,39 @@ import {
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { deleteRecord, updateRecord } from '@/db/repo'
 import { DELIVERABLE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
-import { fmtDate } from '@/lib/utils'
 import type { Deliverable, DeliverableStatus } from '@/types/models'
-
-const EMPTY = {
-  name: '',
-  stage: '',
-  acceptanceCriteria: '',
-  plannedDate: '',
-  actualDate: '',
-  status: 'todo' as DeliverableStatus,
-  resourceId: null as string | null,
-}
 
 export default function DeliverablesPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const deliverables = useLiveRecords('deliverables', projectId)
   const resources = useLiveRecords('projectResources', projectId)
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | DeliverableStatus>('all')
-  const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Deliverable | null>(null)
-  const [form, setForm] = useState(EMPTY)
+  const [form, setForm] = useState({
+    name: '',
+    stage: '',
+    acceptanceCriteria: '',
+    plannedDate: '',
+    actualDate: '',
+    status: 'todo' as DeliverableStatus,
+    resourceId: null as string | null,
+  })
   const [deleting, setDeleting] = useState<Deliverable | null>(null)
 
   const resourceMap = useMemo(() => new Map(resources.map((item) => [item.id, item])), [resources])
+  const resourceOptions = useMemo(
+    () => resources.map((item) => ({ value: item.id, label: item.name })),
+    [resources],
+  )
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return deliverables.filter((item) => {
@@ -57,12 +54,6 @@ export default function DeliverablesPage() {
       return `${item.name} ${item.stage} ${item.acceptanceCriteria}`.toLowerCase().includes(keyword)
     })
   }, [deliverables, search, statusFilter])
-
-  const openCreate = () => {
-    setEditing(null)
-    setForm(EMPTY)
-    setModalOpen(true)
-  }
 
   const openEdit = (item: Deliverable) => {
     setEditing(item)
@@ -75,81 +66,71 @@ export default function DeliverablesPage() {
       status: item.status,
       resourceId: item.resourceId,
     })
-    setModalOpen(true)
   }
 
   const handleSave = async () => {
+    if (!editing) return
     if (!form.name.trim()) {
       toast.error('请填写交付物名称')
       return
     }
     try {
-      if (editing) {
-        await updateRecord('deliverables', editing.id, { ...form, name: form.name.trim() })
-        toast.success('交付物已更新')
-      } else {
-        await createRecord('deliverables', { ...form, name: form.name.trim(), projectId })
-        toast.success('交付物已添加')
-      }
-      setModalOpen(false)
+      await updateRecord('deliverables', editing.id, { ...form, name: form.name.trim() })
+      toast.success('交付物已更新')
+      setEditing(null)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '保存失败')
     }
   }
 
-  const columns: Column<Deliverable>[] = [
+  const columns: SpreadsheetColumn<Deliverable>[] = [
     {
-      key: 'name',
+      id: 'name',
       header: '交付物名称',
-      width: 'minmax(150px,1.2fr)',
-      sortValue: (row) => row.name,
-      render: (row) => <span className="font-medium text-slate-800 dark:text-slate-100">{row.name}</span>,
+      width: 220,
+      required: true,
+      render: (value) => (
+        <span className="font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
+      ),
     },
-    { key: 'stage', header: '所属阶段', width: 110, render: (row) => row.stage || '—' },
+    { id: 'stage', header: '所属阶段', width: 130 },
+    { id: 'acceptanceCriteria', header: '验收标准', width: 280, type: 'textarea' },
+    { id: 'plannedDate', header: '计划交付', width: 130, type: 'date' },
+    { id: 'actualDate', header: '实际交付', width: 130, type: 'date' },
     {
-      key: 'criteria',
-      header: '验收标准',
-      width: 'minmax(180px,1.6fr)',
-      render: (row) => <span className="truncate">{row.acceptanceCriteria || '—'}</span>,
-    },
-    {
-      key: 'plannedDate',
-      header: '计划交付',
-      width: 102,
-      sortValue: (row) => row.plannedDate,
-      render: (row) => fmtDate(row.plannedDate),
-    },
-    {
-      key: 'actualDate',
-      header: '实际交付',
-      width: 102,
-      render: (row) => fmtDate(row.actualDate),
-    },
-    {
-      key: 'status',
+      id: 'status',
       header: '状态',
-      width: 88,
-      sortValue: (row) => row.status,
-      render: (row) => (
-        <Badge tone={optionTone(DELIVERABLE_STATUS_OPTIONS, row.status)}>
-          {optionLabel(DELIVERABLE_STATUS_OPTIONS, row.status)}
+      width: 100,
+      type: 'select',
+      options: DELIVERABLE_STATUS_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(DELIVERABLE_STATUS_OPTIONS, value as DeliverableStatus)}>
+          {optionLabel(DELIVERABLE_STATUS_OPTIONS, value as string)}
         </Badge>
       ),
     },
     {
-      key: 'resource',
+      id: 'resourceId',
       header: '关联资料',
-      width: 130,
-      render: (row) => (row.resourceId ? resourceMap.get(row.resourceId)?.name ?? '—' : '—'),
+      width: 150,
+      type: 'select',
+      options: resourceOptions,
+      allowEmpty: true,
+      getValue: (row) => row.resourceId ?? '',
+      applyPatch: (value) => ({ resourceId: value ? String(value) : null }),
+      format: (value) => (value ? (resourceMap.get(String(value))?.name ?? '') : ''),
     },
     {
-      key: 'actions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
           <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
@@ -165,7 +146,9 @@ export default function DeliverablesPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">交付物清单</h2>
-          <p className="mt-0.5 text-xs text-slate-400">明确产出什么、验收标准是什么；临近（7 天内）或逾期未验收的交付物会自动进入工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            明确产出什么、验收标准是什么；临近（7 天内）或逾期未验收的交付物会自动进入工作台
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder="搜索交付物…" className="w-44" />
@@ -181,43 +164,46 @@ export default function DeliverablesPage() {
               </option>
             ))}
           </Select>
-          <Button variant="primary" onClick={openCreate}>
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             添加交付物
           </Button>
         </div>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<Deliverable>
+        tableId={`project:${projectId}:deliverables`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<FileCheck2 className="h-5 w-5" />}
-            title={deliverables.length === 0 ? '还没有交付物' : '没有匹配的交付物'}
-            description="列出项目的交付物、验收标准与计划交付日期，交付时逐项核对不遗漏。"
-            action={
-              deliverables.length === 0 ? (
-                <Button variant="primary" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加交付物
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        createDefaults={() => ({
+          name: '',
+          stage: '',
+          acceptanceCriteria: '',
+          plannedDate: '',
+          actualDate: '',
+          status: 'todo',
+          resourceId: null,
+        })}
+        normalizeCreate={(draft) => ({ ...draft, name: draft.name.trim(), resourceId: draft.resourceId || null, projectId })}
+        {...collectionGridProps('deliverables')}
+        onDeleteRows={async (rows) => deleteRowsWithUndo('deliverables', rows)}
+        deleteConfirm={{
+          title: '批量删除交付物',
+          description: (count) => `确认删除选中的 ${count} 个交付物吗？关联的范围节点与项目资料不会自动清空关联字段，删除后可撤销。`,
+        }}
+        emptyText="还没有交付物，点击下方“新增一行”开始添加"
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? '编辑交付物' : '添加交付物'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑交付物"
         size="md"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
               保存
             </Button>
@@ -227,18 +213,10 @@ export default function DeliverablesPage() {
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="交付物名称" required>
-              <Input
-                autoFocus
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
+              <Input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             </Field>
             <Field label="所属阶段">
-              <Input
-                value={form.stage}
-                onChange={(event) => setForm({ ...form, stage: event.target.value })}
-                placeholder="如：需求阶段 / 测试阶段 / 上线"
-              />
+              <Input value={form.stage} onChange={(event) => setForm({ ...form, stage: event.target.value })} />
             </Field>
           </div>
           <Field label="验收标准">
@@ -246,7 +224,6 @@ export default function DeliverablesPage() {
               rows={3}
               value={form.acceptanceCriteria}
               onChange={(event) => setForm({ ...form, acceptanceCriteria: event.target.value })}
-              placeholder="达到什么条件才算验收通过"
             />
           </Field>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

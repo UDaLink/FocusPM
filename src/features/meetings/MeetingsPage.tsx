@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { CalendarClock, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Pencil, Plus, Trash2, X } from 'lucide-react'
 import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Input,
   Modal,
@@ -14,10 +13,13 @@ import {
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { PersonMultiCellEditor } from '@/components/grid/editors'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { deleteRecord, updateRecord } from '@/db/repo'
 import { ACTION_STATUS_OPTIONS } from '@/lib/constants'
 import { PERSON_SOURCE_SHORT_LABELS } from '@/lib/personRefs'
 import { fmtDateTime, uid } from '@/lib/utils'
@@ -52,6 +54,21 @@ export default function MeetingsPage() {
   const templates = useLiveRecords('templates')
   const meetingTemplates = templates.filter((template) => template.category === 'meeting')
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+
+  const [search, setSearch] = useState('')
+  const [editing, setEditing] = useState<Meeting | null>(null)
+  const [form, setForm] = useState<MeetingForm>(EMPTY)
+  const [templateId, setTemplateId] = useState('')
+  const [deleting, setDeleting] = useState<Meeting | null>(null)
+
+  const filtered = useMemo(() => {
+    const keyword = search.trim().toLowerCase()
+    const rows = !keyword
+      ? meetings
+      : meetings.filter((meeting) => `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword))
+    return [...rows].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+  }, [meetings, search])
 
   const addAttendee = (personId: string | null) => {
     if (!personId) return
@@ -66,30 +83,6 @@ export default function MeetingsPage() {
     setForm((prev) => ({ ...prev, attendeeIds: prev.attendeeIds.filter((id) => id !== personId) }))
   }
 
-  const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editing, setEditing] = useState<Meeting | null>(null)
-  const [form, setForm] = useState<MeetingForm>(EMPTY)
-  const [templateId, setTemplateId] = useState('')
-  const [deleting, setDeleting] = useState<Meeting | null>(null)
-
-  const filtered = useMemo(() => {
-    const keyword = search.trim().toLowerCase()
-    const rows = !keyword
-      ? meetings
-      : meetings.filter((meeting) =>
-          `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword),
-        )
-    return [...rows].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-  }, [meetings, search])
-
-  const openCreate = () => {
-    setEditing(null)
-    setForm({ ...EMPTY, date: defaultMeetingDate() })
-    setTemplateId('')
-    setModalOpen(true)
-  }
-
   const openEdit = (meeting: Meeting) => {
     setEditing(meeting)
     setForm({
@@ -100,10 +93,10 @@ export default function MeetingsPage() {
       actionItems: meeting.actionItems.map((item) => ({ ...item })),
     })
     setTemplateId('')
-    setModalOpen(true)
   }
 
   const handleSave = async () => {
+    if (!editing) return
     if (!form.title.trim()) {
       toast.error('请填写会议主题')
       return
@@ -114,14 +107,9 @@ export default function MeetingsPage() {
         title: form.title.trim(),
         actionItems: form.actionItems.filter((item) => item.content.trim()),
       }
-      if (editing) {
-        await updateRecord('meetings', editing.id, payload)
-        toast.success('会议已更新')
-      } else {
-        await createRecord('meetings', { ...payload, projectId })
-        toast.success('会议纪要已保存')
-      }
-      setModalOpen(false)
+      await updateRecord('meetings', editing.id, payload)
+      toast.success('会议已更新')
+      setEditing(null)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '保存失败')
     }
@@ -144,43 +132,76 @@ export default function MeetingsPage() {
     }))
   }
 
-  const columns: Column<Meeting>[] = [
+  const columns: SpreadsheetColumn<Meeting>[] = [
     {
-      key: 'title',
+      id: 'title',
       header: '会议主题',
-      width: 'minmax(160px,1.4fr)',
-      sortValue: (row) => row.title,
-      render: (row) => (
-        <span className="font-medium text-slate-800 dark:text-slate-100">{row.title}</span>
+      width: 220,
+      required: true,
+      render: (value) => (
+        <span className="truncate font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
       ),
     },
     {
-      key: 'date',
+      id: 'date',
       header: '会议时间',
-      width: 150,
-      sortValue: (row) => row.date,
-      render: (row) => fmtDateTime(row.date),
+      width: 180,
+      type: 'datetime',
+      getValue: (row) => row.date,
+      applyPatch: (value) => ({ date: String(value ?? '') }),
+      format: (value) => fmtDateTime(String(value ?? '')),
     },
     {
-      key: 'attendees',
+      id: 'attendeeIds',
       header: '参会人',
-      width: 150,
-      render: (row) => (
-        <span className="truncate">
-          {row.attendeeIds.length
-            ? row.attendeeIds.map((id) => personMap.get(id)?.name ?? '?').join('、')
-            : '—'}
-        </span>
+      width: 220,
+      type: 'personMulti',
+      getValue: (row) => row.attendeeIds,
+      applyPatch: (value) => ({ attendeeIds: Array.isArray(value) ? value : [] }),
+      format: (value) =>
+        Array.isArray(value) ? value.map((id) => personMap.get(String(id))?.name ?? '?').join('、') : '',
+      parse: (text) => {
+        const parts = text.split(/[,，、;；\n]/).map((part) => part.trim()).filter(Boolean)
+        return parts.map((name) => {
+          const found = people.find((person) => person.id === name || person.name === name)
+          if (!found) throw new Error(`未找到参会人「${name}」`)
+          return found.id
+        })
+      },
+      editor: (ctx) => (
+        <PersonMultiCellEditor ctx={ctx} source="both" people={people.map((person) => ({ id: person.id, name: person.name }))} />
       ),
+      render: (value) => {
+        const list = Array.isArray(value) ? (value as string[]) : []
+        return (
+          <div className="flex min-w-0 flex-wrap gap-1 overflow-hidden">
+            {list.length === 0 ? null : list.map((id) => (
+              <span key={id} className="max-w-full truncate rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                {personMap.get(id)?.name ?? '未知人员'}
+              </span>
+            ))}
+          </div>
+        )
+      },
     },
     {
-      key: 'actions',
+      id: 'minutes',
+      header: '会议纪要',
+      width: 340,
+      type: 'textarea',
+      defaultHidden: true,
+    },
+    {
+      id: 'todos',
       header: '待办事项',
-      width: 150,
-      render: (row) => {
-        const total = row.actionItems.length
-        const pending = row.actionItems.filter((item) => item.status !== 'done').length
-        if (total === 0) return <span className="text-slate-400">—</span>
+      width: 160,
+      readOnly: true,
+      getValue: (row) => row.actionItems.length,
+      sortable: false,
+      render: (_value, row) => {
+        const total = row.actionItems?.length ?? 0
+        const pending = (row.actionItems ?? []).filter((item) => item.status !== 'done').length
+        if (total === 0) return null
         return (
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-slate-500">
@@ -192,31 +213,18 @@ export default function MeetingsPage() {
       },
     },
     {
-      key: 'rowActions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(row)}
-          >
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="删除"
-            aria-label="删除"
-            onClick={() => setDeleting(row)}
-          >
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -234,49 +242,52 @@ export default function MeetingsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="搜索会议…"
-            className="w-48"
-          />
-          <Button variant="primary" onClick={openCreate}>
+          <SearchInput value={search} onChange={setSearch} placeholder="搜索会议…" className="w-48" />
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             记录会议
           </Button>
         </div>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<Meeting>
+        tableId={`project:${projectId}:meetings`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<CalendarClock className="h-5 w-5" />}
-            title={meetings.length === 0 ? '还没有会议记录' : '没有匹配的会议'}
-            description="开完会花两分钟记下纪要和待办事项，结论不丢失。"
-            action={
-              meetings.length === 0 ? (
-                <Button variant="primary" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  记录会议
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        createDefaults={() => ({
+          title: '',
+          date: defaultMeetingDate(),
+          attendeeIds: [],
+          minutes: '',
+          actionItems: [],
+        })}
+        normalizeCreate={(draft) => ({
+          title: draft.title.trim(),
+          date: draft.date || defaultMeetingDate(),
+          attendeeIds: draft.attendeeIds ?? [],
+          minutes: draft.minutes ?? '',
+          actionItems: draft.actionItems ?? [],
+          projectId,
+        })}
+        {...collectionGridProps('meetings')}
+        onDeleteRows={async (rows) => deleteRowsWithUndo('meetings', rows)}
+        deleteConfirm={{
+          title: '批量删除会议记录',
+          description: (count) => `确认删除选中的 ${count} 条会议记录吗？其中的待办事项也会从工作台移除，删除后可撤销。`,
+        }}
+        emptyText="还没有会议记录，点击下方“新增一行”记录会议"
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? '编辑会议' : '记录会议'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑会议"
         size="lg"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
               保存
             </Button>

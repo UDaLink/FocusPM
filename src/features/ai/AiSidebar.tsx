@@ -25,6 +25,10 @@ import { MAX_AI_WIDTH, MIN_AI_WIDTH, useUiStore } from '@/stores/ui'
 import { parseUploadedFile, UPLOAD_ACCEPT, type ParsedFile } from '@/ai/parsers'
 import { cn, fmtDateTime, fmtTime } from '@/lib/utils'
 import { ChangeSetCard } from './ChangeSetCard'
+import { ConflictDialog } from './ConflictDialog'
+import { db } from '@/db/db'
+import { detectChangeSetConflicts, detectUndoConflicts, type FieldConflict } from '@/ai/changeset'
+import type { ChangeSet } from '@/types/models'
 
 const SUGGESTIONS = [
   '汇总当前所有项目的进展、风险和待办',
@@ -163,46 +167,78 @@ function OperationLogsModal({ open, onClose }: { open: boolean; onClose: () => v
   const logs = useLiveRecords('operationLogs')
   const undoLog = useAiStore((state) => state.undoLog)
   const sorted = [...logs].sort((a, b) => b.createdAt - a.createdAt)
+  const [pendingUndo, setPendingUndo] = useState<{ logId: string; conflicts: FieldConflict[] } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const requestUndo = async (log: (typeof sorted)[number]) => {
+    try {
+      const conflicts = await detectUndoConflicts(log)
+      if (conflicts.length > 0) {
+        setPendingUndo({ logId: log.id, conflicts })
+        return
+      }
+      await undoLog(log.id)
+      toast.success('已撤销并还原数据')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '撤销失败')
+    }
+  }
 
   return (
-    <Modal open={open} onClose={onClose} title="操作记录" description="AI 写入系统的全部记录，可一键撤销" size="md">
-      {sorted.length === 0 ? (
-        <p className="py-6 text-center text-xs text-slate-400">暂无 AI 操作记录</p>
-      ) : (
-        <div className="space-y-2">
-          {sorted.map((log) => (
-            <div
-              key={log.id}
-              className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-100">{log.summary}</p>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {fmtDateTime(log.createdAt)} · 共 {log.changes.length} 条记录变更
-                  {log.undone && log.undoneAt ? ` · 已于 ${fmtDateTime(log.undoneAt)} 撤销` : ''}
-                </p>
+    <>
+      <Modal open={open} onClose={onClose} title="操作记录" description="AI 写入系统的全部记录，可一键撤销" size="md">
+        {sorted.length === 0 ? (
+          <p className="py-6 text-center text-xs text-slate-400">暂无 AI 操作记录</p>
+        ) : (
+          <div className="space-y-2">
+            {sorted.map((log) => (
+              <div
+                key={log.id}
+                className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-100">{log.summary}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {fmtDateTime(log.createdAt)} · 共 {log.changes.length} 条记录变更
+                    {log.undone && log.undoneAt ? ` · 已于 ${fmtDateTime(log.undoneAt)} 撤销` : ''}
+                  </p>
+                </div>
+                {log.undone ? (
+                  <Badge tone="amber">已撤销</Badge>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => void requestUndo(log)}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    撤销
+                  </Button>
+                )}
               </div>
-              {log.undone ? (
-                <Badge tone="amber">已撤销</Badge>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    void undoLog(log.id)
-                      .then(() => toast.success('已撤销并还原数据'))
-                      .catch((error) => toast.error(error instanceof Error ? error.message : '撤销失败'))
-                  }}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  撤销
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </Modal>
+            ))}
+          </div>
+        )}
+      </Modal>
+      <ConflictDialog
+        open={Boolean(pendingUndo)}
+        title="撤销冲突提醒"
+        mode="undo"
+        description="AI 写入后，以下字段又被你手工修改过。请选择保留你的修改，或按 AI 操作记录撤销回原值；未冲突的字段会自动还原。"
+        conflicts={pendingUndo?.conflicts ?? []}
+        busy={busy}
+        onCancel={() => setPendingUndo(null)}
+        onConfirm={async (resolutions) => {
+          if (!pendingUndo) return
+          setBusy(true)
+          try {
+            await undoLog(pendingUndo.logId, resolutions)
+            toast.success('已按你的选择撤销并还原数据')
+            setPendingUndo(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : '撤销失败')
+          } finally {
+            setBusy(false)
+          }
+        }}
+      />
+    </>
   )
 }
 
@@ -231,6 +267,9 @@ export function AiSidebar() {
   const [parsing, setParsing] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [showLogs, setShowLogs] = useState(false)
+  const [pendingApply, setPendingApply] = useState<{ conversationId: string; messageId: string; changeSet: ChangeSet; conflicts: FieldConflict[] } | null>(null)
+  const [pendingUndo, setPendingUndo] = useState<{ logId: string; conflicts: FieldConflict[] } | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -478,6 +517,16 @@ export function AiSidebar() {
                               changeSet={message.changeSet}
                               onConfirm={async (edited) => {
                                 try {
+                                  const conflicts = await detectChangeSetConflicts(edited)
+                                  if (conflicts.length > 0) {
+                                    setPendingApply({
+                                      conversationId: activeConversation.id,
+                                      messageId: message.id,
+                                      changeSet: edited,
+                                      conflicts,
+                                    })
+                                    return
+                                  }
                                   await confirmChangeSet(activeConversation.id, message.id, edited)
                                   toast.success('已写入系统，可在操作记录中撤销')
                                 } catch (error) {
@@ -490,6 +539,13 @@ export function AiSidebar() {
                               }}
                               onUndo={async (logId) => {
                                 try {
+                                  const log = await db.operationLogs.get(logId)
+                                  if (!log) throw new Error('操作日志不存在')
+                                  const conflicts = await detectUndoConflicts(log)
+                                  if (conflicts.length > 0) {
+                                    setPendingUndo({ logId, conflicts })
+                                    return
+                                  }
                                   await undoLog(logId)
                                   toast.success('已撤销并还原数据')
                                 } catch (error) {
@@ -633,6 +689,48 @@ export function AiSidebar() {
       )}
 
       <OperationLogsModal open={showLogs} onClose={() => setShowLogs(false)} />
+      <ConflictDialog
+        open={Boolean(pendingApply)}
+        title="AI 修改冲突"
+        conflicts={pendingApply?.conflicts ?? []}
+        busy={conflictBusy}
+        onCancel={() => setPendingApply(null)}
+        onConfirm={async (resolutions) => {
+          if (!pendingApply) return
+          setConflictBusy(true)
+          try {
+            await confirmChangeSet(pendingApply.conversationId, pendingApply.messageId, pendingApply.changeSet, resolutions)
+            toast.success('已按你的选择写入系统，可在操作记录中撤销')
+            setPendingApply(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : '写入失败')
+          } finally {
+            setConflictBusy(false)
+          }
+        }}
+      />
+      <ConflictDialog
+        open={Boolean(pendingUndo)}
+        title="撤销冲突提醒"
+        mode="undo"
+        description="AI 写入后，以下字段又被你手工修改过。请选择保留你的修改，或按 AI 操作记录撤销回原值；未冲突的字段会自动还原。"
+        conflicts={pendingUndo?.conflicts ?? []}
+        busy={conflictBusy}
+        onCancel={() => setPendingUndo(null)}
+        onConfirm={async (resolutions) => {
+          if (!pendingUndo) return
+          setConflictBusy(true)
+          try {
+            await undoLog(pendingUndo.logId, resolutions)
+            toast.success('已按你的选择撤销并还原数据')
+            setPendingUndo(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : '撤销失败')
+          } finally {
+            setConflictBusy(false)
+          }
+        }}
+      />
     </aside>
   )
 }

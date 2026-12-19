@@ -4,7 +4,6 @@ import {
   Download,
   ExternalLink,
   File as FileIcon,
-  FileText,
   Link2,
   Pencil,
   Plus,
@@ -15,7 +14,6 @@ import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Input,
   Modal,
@@ -23,11 +21,13 @@ import {
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps } from '@/components/grid/collection'
+import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, useProjects } from '@/db/hooks'
 import { db } from '@/db/db'
-import { createRecord, emitDataChanged, updateRecord } from '@/db/repo'
-import { formatBytes, fmtDate, todayISO } from '@/lib/utils'
+import { bulkApplyRecords, createRecord, emitDataChanged, updateRecord } from '@/db/repo'
+import { formatBytes, fmtDateTime, todayISO } from '@/lib/utils'
 import type { ArchiveItem } from '@/types/models'
 
 const MAX_UPLOAD_SIZE = 50 * 1024 * 1024
@@ -39,7 +39,6 @@ interface ArchiveRow {
   name: string
   docType: 'file' | 'link'
   projectId: string | null
-  projectName: string
   link: string
   tags: string[]
   note: string
@@ -52,12 +51,12 @@ export default function ArchivePage() {
   const archiveItems = useLiveRecords('archiveItems')
   const resources = useLiveRecords('projectResources')
   const projects = useProjects()
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState('all')
   const [typeFilter, setTypeFilter] = useState<'all' | 'file' | 'link'>('all')
   const [tagFilter, setTagFilter] = useState('all')
-  const [linkModalOpen, setLinkModalOpen] = useState(false)
   const [editing, setEditing] = useState<ArchiveItem | null>(null)
   const [deleting, setDeleting] = useState<ArchiveItem | null>(null)
   const [form, setForm] = useState({ name: '', link: '', projectId: '', tags: '', note: '' })
@@ -66,6 +65,10 @@ export default function ArchivePage() {
 
   const projectMap = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
+    [projects],
+  )
+  const projectOptions = useMemo(
+    () => projects.map((project) => ({ value: project.id, label: project.name })),
     [projects],
   )
   const allTags = useMemo(() => {
@@ -84,9 +87,6 @@ export default function ArchivePage() {
         name: item.name,
         docType: item.type,
         projectId: item.projectId,
-        projectName: item.projectId
-          ? (projectMap.get(item.projectId)?.name ?? '项目已删除')
-          : '未关联项目',
         link: item.link,
         tags: item.tags ?? [],
         note: item.note,
@@ -104,7 +104,6 @@ export default function ArchivePage() {
         name: resource.name,
         docType: 'link',
         projectId: resource.projectId,
-        projectName: projectMap.get(resource.projectId)?.name ?? '项目已删除',
         link: resource.url || resource.note,
         tags: [],
         note: resource.note,
@@ -113,7 +112,7 @@ export default function ArchivePage() {
       })
     }
     return list.sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [archiveItems, resources, projectMap])
+  }, [archiveItems, resources])
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -168,6 +167,7 @@ export default function ArchivePage() {
   }
 
   const handleSaveLink = async () => {
+    if (!editing) return
     if (!form.name.trim()) {
       toast.error('请填写资料名称')
       return
@@ -183,20 +183,8 @@ export default function ArchivePage() {
         .filter(Boolean),
     }
     try {
-      if (editing) {
-        await updateRecord('archiveItems', editing.id, payload)
-        toast.success('归档资料已更新')
-      } else {
-        await createRecord('archiveItems', {
-          ...payload,
-          type: 'link',
-          fileName: '',
-          fileMime: '',
-          fileSize: 0,
-        })
-        toast.success('链接已归档')
-      }
-      setLinkModalOpen(false)
+      await updateRecord('archiveItems', editing.id, payload)
+      toast.success('归档资料已更新')
       setEditing(null)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '保存失败')
@@ -212,19 +200,6 @@ export default function ArchivePage() {
       tags: (item.tags ?? []).join(', '),
       note: item.note,
     })
-    setLinkModalOpen(true)
-  }
-
-  const openCreateLink = () => {
-    setEditing(null)
-    setForm({
-      name: '',
-      link: '',
-      projectId: projectFilter !== 'all' ? projectFilter : '',
-      tags: '',
-      note: '',
-    })
-    setLinkModalOpen(true)
   }
 
   const handleDownload = async (item: ArchiveItem) => {
@@ -253,159 +228,216 @@ export default function ArchivePage() {
     toast.success('已删除归档资料')
   }
 
-  const columns: Column<ArchiveRow>[] = [
+  /** 只有手动归档行可写；项目资料链接行仅只读展示 */
+  const handleApplyBatch: React.ComponentProps<typeof SpreadsheetGrid<ArchiveRow>>['onApplyBatch'] = async (updates, creates) => {
+    const cleanUpdates = updates.map((update) => ({
+      id: update.id.replace(/^archive:/, ''),
+      patch: update.patch,
+    }))
+    const result = await bulkApplyRecords('archiveItems', cleanUpdates, creates)
+    return {
+      created: result.created.map((item) => ({
+        id: item.id,
+        data: { ...item.data },
+      })),
+    }
+  }
+
+  const handleDeleteRows = async (selected: ArchiveRow[]): Promise<GridUndoAction | void> => {
+    const ids = selected.map((row) => row.id)
+    const snapshots = selected.map((row) => ({ ...row.item! })).filter(Boolean)
+    const fileIds = selected.filter((row) => row.docType === 'file').map((row) => row.id)
+    const blobSnapshots = fileIds.length > 0 ? (await db.fileBlobs.bulkGet(fileIds)).filter(Boolean) : []
+    const base = collectionGridProps('archiveItems')
+    await base.onDeleteIds(ids)
+    if (fileIds.length > 0) await db.fileBlobs.bulkDelete(fileIds)
+    emitDataChanged()
+    return {
+      label: `删除 ${ids.length} 条归档资料`,
+      undo: async () => {
+        await base.onRestoreRows(snapshots)
+        if (blobSnapshots.length > 0) {
+          await db.fileBlobs.bulkPut(blobSnapshots as never[])
+          emitDataChanged()
+        }
+      },
+      redo: async () => {
+        await base.onDeleteIds(ids)
+        if (fileIds.length > 0) {
+          await db.fileBlobs.bulkDelete(fileIds)
+          emitDataChanged()
+        }
+      },
+    }
+  }
+
+  const columns: SpreadsheetColumn<ArchiveRow>[] = [
     {
-      key: 'name',
+      id: 'name',
       header: '名称',
-      width: 'minmax(180px,1.6fr)',
-      sortValue: (row) => row.name,
-      render: (row) => (
-        <div className="flex min-w-0 items-center gap-2">
+      width: 220,
+      required: true,
+      getValue: (row) => row.name,
+      applyPatch: (value) => ({ name: String(value ?? '').trim() }),
+      render: (value, row) => (
+        <div className="flex min-w-0 items-center gap-1.5">
           {row.docType === 'file' ? (
             <FileIcon className="h-3.5 w-3.5 shrink-0 text-blue-500" />
           ) : (
             <Link2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           )}
-          <div className="min-w-0">
-            <p className="truncate font-medium text-slate-800 dark:text-slate-100">{row.name}</p>
-            {row.tags.length > 0 && (
-              <div className="mt-0.5 flex flex-wrap gap-1">
-                {row.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
         </div>
       ),
     },
     {
-      key: 'type',
+      id: 'docType',
       header: '类型',
       width: 76,
-      sortValue: (row) => row.docType,
-      render: (row) => (
-        <Badge tone={row.docType === 'file' ? 'blue' : 'gray'}>
-          {row.docType === 'file' ? '文件' : '链接'}
-        </Badge>
+      readOnly: true,
+      getValue: (row) => row.docType,
+      format: (value) => (value === 'file' ? '文件' : '链接'),
+      render: (value) => (
+        <Badge tone={value === 'file' ? 'blue' : 'gray'}>{value === 'file' ? '文件' : '链接'}</Badge>
       ),
     },
     {
-      key: 'project',
+      id: 'projectId',
       header: '所属项目',
-      width: 150,
-      sortValue: (row) => row.projectName,
-      render: (row) => <span className="truncate">{row.projectName}</span>,
+      width: 160,
+      type: 'select',
+      allowEmpty: true,
+      options: projectOptions,
+      getValue: (row) => row.projectId ?? '',
+      applyPatch: (value) => ({ projectId: value ? String(value) : null }),
+      format: (value) => (value ? (projectMap.get(String(value))?.name ?? '') : '未关联项目'),
+      render: (value) => (
+        <span className="truncate">{value ? (projectMap.get(String(value))?.name ?? '项目已删除') : '未关联项目'}</span>
+      ),
     },
     {
-      key: 'source',
+      id: 'source',
       header: '来源',
       width: 96,
-      render: (row) => (
-        <Badge tone={row.source === 'resource' ? 'amber' : 'gray'}>
-          {row.source === 'resource' ? '项目资料' : '手动归档'}
+      readOnly: true,
+      getValue: (row) => row.source,
+      format: (value) => (value === 'resource' ? '项目资料' : '手动归档'),
+      render: (value) => (
+        <Badge tone={value === 'resource' ? 'amber' : 'gray'}>
+          {value === 'resource' ? '项目资料' : '手动归档'}
         </Badge>
       ),
     },
     {
-      key: 'meta',
-      header: '大小 / 链接',
+      id: 'link',
+      header: '链接',
+      width: 220,
+      getValue: (row) => row.link,
+      applyPatch: (value) => ({ link: String(value ?? '').trim() }),
+      render: (value, row) => {
+        if (row.docType === 'file') {
+          return <span className="text-xs text-slate-500">{formatBytes(row.fileSize)}</span>
+        }
+        const text = String(value ?? '')
+        if (!text) return null
+        return (
+          <a
+            href={text.startsWith('http') ? text : undefined}
+            target="_blank"
+            rel="noreferrer noopener"
+            data-no-cell
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            className="inline-flex max-w-full items-center gap-1 truncate text-xs text-blue-600 hover:underline dark:text-blue-400"
+          >
+            <span className="truncate">{text.replace(/^https?:\/\//, '')}</span>
+            {text.startsWith('http') && <ExternalLink className="h-3 w-3 shrink-0" />}
+          </a>
+        )
+      },
+    },
+    {
+      id: 'tags',
+      header: '标签',
       width: 160,
-      render: (row) =>
-        row.docType === 'file' ? (
-          <span className="text-xs text-slate-500">{formatBytes(row.fileSize)}</span>
+      type: 'tags',
+      getValue: (row) => row.tags,
+      applyPatch: (value) => ({ tags: Array.isArray(value) ? value : [] }),
+      render: (value) => {
+        const list = Array.isArray(value) ? (value as string[]) : []
+        if (list.length === 0) return null
+        return (
+          <div className="flex flex-wrap gap-1 overflow-hidden">
+            {list.map((tag) => (
+              <span
+                key={tag}
+                className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        )
+      },
+    },
+    {
+      id: 'note',
+      header: '备注',
+      width: 180,
+      type: 'textarea',
+      getValue: (row) => row.note,
+      applyPatch: (value) => ({ note: String(value ?? '') }),
+    },
+    {
+      id: 'updatedAt',
+      header: '更新时间',
+      width: 110,
+      readOnly: true,
+      getValue: (row) => row.updatedAt,
+      format: (value) => fmtDateTime(value as number | string | null | undefined),
+      render: (value) => (
+        <span className="text-xs text-slate-400">{fmtDateTime(value as number | string | null | undefined)}</span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '操作',
+      width: 104,
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) =>
+        row.source === 'archive' && row.item ? (
+          <div className="flex items-center gap-0.5">
+            {row.docType === 'file' && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="下载原件"
+                aria-label="下载原件"
+                onClick={() => void handleDownload(row.item!)}
+              >
+                <Download className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row.item!)}>
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row.item!)}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         ) : row.link ? (
           <a
             href={row.link.startsWith('http') ? row.link : undefined}
             target="_blank"
             rel="noreferrer noopener"
-            onClick={(event) => event.stopPropagation()}
-            className="inline-flex max-w-full items-center gap-1 truncate text-xs text-blue-600 hover:underline dark:text-blue-400"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800"
+            title="打开链接"
           >
-            <span className="truncate">{row.link.replace(/^https?:\/\//, '')}</span>
-            {row.link.startsWith('http') && <ExternalLink className="h-3 w-3 shrink-0" />}
+            <ExternalLink className="h-3.5 w-3.5" />
           </a>
-        ) : (
-          <span className="text-xs text-slate-400">—</span>
-        ),
-    },
-    {
-      key: 'note',
-      header: '备注',
-      width: 140,
-      render: (row) => <span className="truncate text-xs text-slate-500">{row.note || '—'}</span>,
-    },
-    {
-      key: 'updatedAt',
-      header: '更新时间',
-      width: 102,
-      sortValue: (row) => row.updatedAt,
-      render: (row) => (
-        <span className="text-xs text-slate-400">
-          {fmtDate(new Date(row.updatedAt).toISOString())}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      header: '操作',
-      width: 110,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {row.source === 'archive' && row.item ? (
-            <>
-              {row.docType === 'file' && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title="下载原件"
-                  aria-label="下载原件"
-                  onClick={() => void handleDownload(row.item!)}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="编辑"
-                aria-label="编辑"
-                onClick={() => openEdit(row.item!)}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="删除"
-                aria-label="删除"
-                onClick={() => setDeleting(row.item!)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </>
-          ) : row.link ? (
-            <a
-              href={row.link.startsWith('http') ? row.link : undefined}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800"
-              title="打开链接"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          ) : null}
-        </div>
-      ),
+        ) : null,
     },
   ]
 
@@ -418,11 +450,7 @@ export default function ArchivePage() {
           placeholder="搜索资料名称、标签、备注…"
           className="w-full sm:w-60"
         />
-        <Select
-          value={projectFilter}
-          onChange={(event) => setProjectFilter(event.target.value)}
-          className="w-36"
-        >
+        <Select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} className="w-36">
           <option value="all">全部项目</option>
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
@@ -439,11 +467,7 @@ export default function ArchivePage() {
           <option value="file">文件</option>
           <option value="link">链接</option>
         </Select>
-        <Select
-          value={tagFilter}
-          onChange={(event) => setTagFilter(event.target.value)}
-          className="w-32"
-        >
+        <Select value={tagFilter} onChange={(event) => setTagFilter(event.target.value)} className="w-32">
           <option value="all">全部标签</option>
           {allTags.map((tag) => (
             <option key={tag} value={tag}>
@@ -459,59 +483,63 @@ export default function ArchivePage() {
           className="hidden"
           onChange={(event) => void handleUpload(event.target.files)}
         />
-        <Button
-          variant="secondary"
-          disabled={uploading}
-          onClick={() => fileInputRef.current?.click()}
-        >
+        <Button variant="secondary" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
           <Upload className="h-3.5 w-3.5" />
           {uploading ? '上传中…' : '上传文件'}
         </Button>
-        <Button variant="primary" onClick={openCreateLink}>
+        <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
           <Plus className="h-3.5 w-3.5" />
           登记链接
         </Button>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<ArchiveRow>
+        tableId="archive:all"
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.key}
         columns={columns}
-        rowKey={(row) => row.key}
-        empty={
-          <EmptyState
-            icon={<FileText className="h-5 w-5" />}
-            title={rows.length === 0 ? '归档库还是空的' : '没有匹配的资料'}
-            description="上传文件原件或登记外部文档链接；项目资料里的文档链接会自动出现在这里。"
-            action={
-              rows.length === 0 ? (
-                <Button variant="primary" onClick={() => fileInputRef.current?.click()}>
-                  <Upload className="h-3.5 w-3.5" />
-                  上传文件
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        rowMeta={(row) => ({ readOnly: row.source === 'resource', canDelete: row.source === 'archive' })}
+        createDefaults={() => ({
+          source: 'archive',
+          docType: 'link',
+          name: '',
+          link: '',
+          projectId: projectFilter !== 'all' ? projectFilter : null,
+          tags: [],
+          note: '',
+          fileSize: 0,
+        })}
+        normalizeCreate={(draft) => ({
+          type: 'link',
+          name: (draft.name ?? '').trim(),
+          link: draft.link ?? '',
+          projectId: draft.projectId || null,
+          note: draft.note ?? '',
+          tags: draft.tags ?? [],
+          fileName: '',
+          fileMime: '',
+          fileSize: 0,
+        })}
+        onApplyBatch={handleApplyBatch}
+        onDeleteIds={collectionGridProps('archiveItems').onDeleteIds}
+        onRestoreRows={collectionGridProps('archiveItems').onRestoreRows}
+        onDeleteRows={handleDeleteRows}
+        deleteConfirm={{
+          title: '批量删除归档资料',
+          description: (count) => `确认删除选中的 ${count} 条手动归档资料吗？文件原件也会一并删除，删除后可在表格内按 Ctrl+Z 撤销。`,
+        }}
+        emptyText="归档库还是空的，点击下方“新增一行”登记链接，或点击上方“上传文件”"
       />
 
       <Modal
-        open={linkModalOpen}
-        onClose={() => {
-          setLinkModalOpen(false)
-          setEditing(null)
-        }}
-        title={editing ? '编辑归档资料' : '登记链接'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑归档资料"
         size="md"
         footer={
           <>
-            <Button
-              onClick={() => {
-                setLinkModalOpen(false)
-                setEditing(null)
-              }}
-            >
-              取消
-            </Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSaveLink()}>
               保存
             </Button>
@@ -564,11 +592,7 @@ export default function ArchivePage() {
             </Field>
           </div>
           <Field label="备注">
-            <Textarea
-              rows={2}
-              value={form.note}
-              onChange={(event) => setForm({ ...form, note: event.target.value })}
-            />
+            <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
         </div>
       </Modal>

@@ -14,7 +14,6 @@ import {
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
 import MindMap, {
   type MindMapHandle,
@@ -22,10 +21,15 @@ import MindMap, {
   type MindFlatNode,
   type MindMapItem,
 } from '@/components/MindMap'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps } from '@/components/grid/collection'
+import { PersonCellEditor } from '@/components/grid/editors'
+import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds } from '@/db/aggregate'
 import {
   bulkDeleteRecords,
+  bulkRestoreRecords,
   bulkUpdateRecords,
   createRecord,
   deleteRecord,
@@ -67,6 +71,7 @@ export default function ScopePage() {
   const nodes = useLiveRecords('scopeNodes', projectId)
   const people = usePersonDirectory()
   const deliverables = useLiveRecords('deliverables', projectId)
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [view, setView] = useState<'mindmap' | 'table'>('mindmap')
   const mindRef = useRef<MindMapHandle>(null)
@@ -99,6 +104,9 @@ export default function ScopePage() {
     walk(tree, 0)
     return result
   }, [nodes])
+
+  const flatNodes = useMemo(() => flatRows.map((row) => row.node), [flatRows])
+  const depthMap = useMemo(() => new Map(flatRows.map((row) => [row.node.id, row.depth])), [flatRows])
 
   const mindItems = useMemo<MindMapItem[]>(
     () =>
@@ -229,6 +237,26 @@ export default function ScopePage() {
     toast.success(ids.size > 1 ? `已删除范围项及 ${ids.size - 1} 个子项` : '范围项已删除')
   }
 
+  /** 表格批量删除：连同所有子孙节点一并软删除，可整包撤销 */
+  const handleGridDeleteRows = async (selected: ScopeNode[]): Promise<GridUndoAction> => {
+    const removed = new Set<string>()
+    for (const node of selected) {
+      for (const id of collectDescendantIds(nodes, node.id)) removed.add(id)
+    }
+    const ids = [...removed]
+    const snapshots = nodes.filter((node) => removed.has(node.id)).map((node) => ({ ...node }))
+    await bulkDeleteRecords('scopeNodes', ids)
+    return {
+      label: `删除 ${ids.length} 个范围项`,
+      undo: async () => {
+        await bulkRestoreRecords('scopeNodes', snapshots)
+      },
+      redo: async () => {
+        await bulkDeleteRecords('scopeNodes', ids)
+      },
+    }
+  }
+
   /** 编辑时可选父节点：排除自身及其所有后代，避免形成环 */
   const parentOptions = useMemo(() => {
     if (!editing) return flatRows
@@ -236,97 +264,100 @@ export default function ScopePage() {
     return flatRows.filter((row) => !excluded.has(row.node.id))
   }, [editing, flatRows, nodes])
 
-  const columns: Column<FlatRow>[] = [
+  const deliverableOptions = useMemo(
+    () => deliverables.map((item) => ({ value: item.id, label: item.name })),
+    [deliverables],
+  )
+
+  const columns: SpreadsheetColumn<ScopeNode>[] = [
     {
-      key: 'name',
+      id: 'name',
       header: '范围项 / WBS',
-      width: 'minmax(200px,1.8fr)',
-      render: ({ node, depth }) => (
-        <div className="flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
-          {depth > 0 && (
+      width: 260,
+      required: true,
+      applyPatch: (value) => ({ name: String(value ?? '').trim() }),
+      render: (value, node) => (
+        <div className="flex min-w-0 items-center gap-1.5">
+          {(depthMap.get(node.id) ?? 0) > 0 && (
             <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />
           )}
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-            {node.name}
-          </span>
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
         </div>
       ),
     },
+    { id: 'description', header: '说明', width: 260, type: 'textarea' },
     {
-      key: 'description',
-      header: '说明',
-      width: 'minmax(160px,1.4fr)',
-      render: ({ node }) => (
-        <span className="truncate text-slate-500">{node.description || '—'}</span>
-      ),
-    },
-    {
-      key: 'owner',
+      id: 'ownerId',
       header: '负责人',
-      width: 96,
-      render: ({ node }) => personName(node.ownerId) || '—',
-    },
-    {
-      key: 'priority',
-      header: '优先级',
-      width: 76,
-      render: ({ node }) => (
-        <Badge tone={optionTone(PRIORITY_OPTIONS, node.priority)}>
-          {optionLabel(PRIORITY_OPTIONS, node.priority)}
-        </Badge>
-      ),
-    },
-    {
-      key: 'status',
-      header: '状态',
-      width: 84,
-      render: ({ node }) => (
-        <Badge tone={optionTone(SCOPE_STATUS_OPTIONS, node.status)}>
-          {optionLabel(SCOPE_STATUS_OPTIONS, node.status)}
-        </Badge>
-      ),
-    },
-    {
-      key: 'deliverable',
-      header: '关联交付物',
       width: 130,
-      render: ({ node }) => deliverableName(node.deliverableId) || '—',
+      type: 'person',
+      getValue: (node) => node.ownerId ?? '',
+      applyPatch: (value) => ({ ownerId: value ? String(value) : null }),
+      format: (value) => personName(value ? String(value) : null),
+      parse: (text) => {
+        const name = text.trim()
+        if (!name) return null
+        const found = people.find((person) => person.id === name || person.name === name)
+        if (!found) throw new Error(`未找到负责人「${name}」`)
+        return found.id
+      },
+      editor: (ctx) => <PersonCellEditor ctx={ctx} source="both" allowCreate />,
+      render: (value) => <span className="truncate">{personName(value ? String(value) : null) || '—'}</span>,
     },
     {
-      key: 'actions',
+      id: 'priority',
+      header: '优先级',
+      width: 100,
+      type: 'select',
+      options: PRIORITY_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(PRIORITY_OPTIONS, value as Priority)}>
+          {optionLabel(PRIORITY_OPTIONS, value as string)}
+        </Badge>
+      ),
+    },
+    {
+      id: 'status',
+      header: '状态',
+      width: 100,
+      type: 'select',
+      options: SCOPE_STATUS_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(SCOPE_STATUS_OPTIONS, value as ScopeStatus)}>
+          {optionLabel(SCOPE_STATUS_OPTIONS, value as string)}
+        </Badge>
+      ),
+    },
+    {
+      id: 'deliverableId',
+      header: '关联交付物',
+      width: 170,
+      type: 'select',
+      options: deliverableOptions,
+      allowEmpty: true,
+      getValue: (node) => node.deliverableId ?? '',
+      applyPatch: (value) => ({ deliverableId: value ? String(value) : null }),
+      format: (value) => (value ? deliverableName(String(value)) : ''),
+      render: (value) => <span className="truncate">{value ? deliverableName(String(value)) || '—' : '—'}</span>,
+    },
+    {
+      id: 'actions',
       header: '操作',
-      width: 112,
-      align: 'right',
-      render: ({ node }) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="添加子项"
-            aria-label="添加子项"
-            onClick={() => openCreate(node.id)}
-          >
+      width: 116,
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, node) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="添加子项" aria-label="添加子项" onClick={() => openCreate(node.id)}>
             <Plus className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(node)}
-          >
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(node)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="删除"
-            aria-label="删除"
-            onClick={() => setDeleting(node)}
-          >
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(node)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -340,14 +371,30 @@ export default function ScopePage() {
     [deliverables],
   )
 
+  const emptyState = (
+    <EmptyState
+      icon={<Network className="h-5 w-5" />}
+      title="还没有范围项"
+      description="先加一个项目总目标作为根节点，再逐层拆解交付范围与工作包。"
+      action={
+        <Button
+          variant="primary"
+          onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : gridRef.current?.addRow())}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          添加范围项
+        </Button>
+      }
+    />
+  )
+
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">范围管理</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            用同一棵 WBS
-            树界定项目「做什么、不做什么」，思维导图与表格随时切换；思维导图中双击改名、拖拽调整层级，悬停节点点击「+」添加子项
+            用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；思维导图中双击改名、拖拽调整层级，悬停节点点击「+」添加子项
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -377,7 +424,9 @@ export default function ScopePage() {
           />
           <Button
             variant="primary"
-            onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
+            onClick={() =>
+              view === 'mindmap' ? mindRef.current?.addTopLevel() : gridRef.current?.addRow()
+            }
           >
             <Plus className="h-3.5 w-3.5" />
             添加范围项
@@ -397,39 +446,42 @@ export default function ScopePage() {
           onUpdate={handleMindUpdate}
           onDelete={handleMindDelete}
           onError={(message) => toast.error(message)}
-          empty={
-            <EmptyState
-              icon={<Network className="h-5 w-5" />}
-              title="还没有范围项"
-              description="先加一个项目总目标作为根节点，再逐层拆解交付范围与工作包。"
-              action={
-                <Button variant="primary" onClick={() => mindRef.current?.addTopLevel()}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加范围项
-                </Button>
-              }
-            />
-          }
+          empty={emptyState}
         />
       ) : (
-        <DataTable
-          rows={flatRows}
+        <SpreadsheetGrid<ScopeNode>
+          tableId={`project:${projectId}:scope`}
+          gridRef={gridRef}
+          rows={flatNodes}
+          getRowId={(node) => node.id}
           columns={columns}
-          rowKey={(row) => row.node.id}
-          onRowClick={(row) => openEdit(row.node)}
-          empty={
-            <EmptyState
-              icon={<ListTree className="h-5 w-5" />}
-              title="还没有范围项"
-              description="先加一个项目总目标作为根节点，再逐层拆解交付范围与工作包。"
-              action={
-                <Button variant="primary" onClick={() => openCreate(null)}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加范围项
-                </Button>
-              }
-            />
-          }
+          rowMeta={(node) => ({ indent: depthMap.get(node.id) ?? 0 })}
+          enableSorting={false}
+          createDefaults={() => ({
+            ...EMPTY,
+            name: '',
+            parentId: null,
+            order: nextOrder(null),
+          })}
+          normalizeCreate={(draft) => ({
+            name: draft.name.trim(),
+            description: draft.description ?? '',
+            parentId: draft.parentId ?? null,
+            order: draft.order ?? 0,
+            priority: draft.priority || 'medium',
+            status: draft.status || 'todo',
+            ownerId: draft.ownerId ?? null,
+            deliverableId: draft.deliverableId ?? null,
+            projectId,
+          })}
+          {...collectionGridProps('scopeNodes')}
+          onDeleteRows={handleGridDeleteRows}
+          deleteConfirm={{
+            title: '批量删除范围项',
+            description: (count) =>
+              `确认删除选中的 ${count} 个范围项吗？每个范围项的子项会一并删除，删除后可在表格内按 Ctrl+Z 撤销。`,
+          }}
+          emptyText="还没有范围项，点击下方“新增一行”添加"
         />
       )}
 

@@ -307,6 +307,18 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   theme: 'system',
 }
 
+export interface TableSortRule {
+  id: string
+  desc: boolean
+}
+
+/** 表格布局偏好：列宽、列显隐、排序，按页面 ID 记录并随云同步跨设备一致 */
+export interface TablePreference extends SyncRecord {
+  sizing: Record<string, number>
+  visibility: Record<string, boolean>
+  sorting: TableSortRule[]
+}
+
 /* ----------------------------- 可同步集合定义 ----------------------------- */
 
 export const SYNC_COLLECTIONS = [
@@ -329,6 +341,7 @@ export const SYNC_COLLECTIONS = [
   'manualEvents',
   'aiConversations',
   'operationLogs',
+  'tablePreferences',
 ] as const
 
 export type SyncCollection = (typeof SYNC_COLLECTIONS)[number]
@@ -353,6 +366,7 @@ export const COLLECTION_LABELS: Record<SyncCollection, string> = {
   manualEvents: '手动日程',
   aiConversations: 'AI 对话',
   operationLogs: '操作日志',
+  tablePreferences: '表格布局',
 }
 
 /** 实体中文标签（用于 AI 工具与界面文案） */
@@ -376,4 +390,5 @@ export const COLLECTION_ENTITY_LABELS: Record<SyncCollection, string> = {
   manualEvents: '手动日程',
   aiConversations: 'AI 对话',
   operationLogs: '操作日志',
+  tablePreferences: '表格布局',
 }

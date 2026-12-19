@@ -15,7 +15,7 @@ import { COLLECTION_ENTITY_LABELS } from '@/types/models'
 import { Badge, Button, Checkbox, Input, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
   name: '名称',
   description: '描述 / 目标',
   status: '状态',

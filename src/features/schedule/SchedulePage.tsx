@@ -3,7 +3,6 @@ import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
   CalendarRange,
-  CornerDownRight,
   GanttChartSquare,
   ListTree,
   Network,
@@ -24,7 +23,6 @@ import {
   Select,
   Tabs,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
 import MindMap, {
   type MindMapHandle,
@@ -33,10 +31,15 @@ import MindMap, {
   type MindNodeChange,
 } from '@/components/MindMap'
 import { GanttChart } from '@/components/GanttChart'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps } from '@/components/grid/collection'
+import { PersonCellEditor } from '@/components/grid/editors'
+import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds, computeScheduleProgress } from '@/db/aggregate'
 import {
   bulkDeleteRecords,
+  bulkRestoreRecords,
   bulkUpdateRecords,
   createRecord,
   deleteRecord,
@@ -97,6 +100,7 @@ export default function SchedulePage() {
   const project = useProject(projectId)
   const allItems = useLiveRecords('scheduleItems', projectId)
   const people = usePersonDirectory()
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [planType, setPlanType] = useState<PlanType>('milestone')
   const [view, setView] = useState<ScheduleView>('gantt')
@@ -132,6 +136,9 @@ export default function SchedulePage() {
     walk(tree, 0)
     return result
   }, [planItems])
+
+  const flatItems = useMemo(() => flatRows.map((row) => row.item), [flatRows])
+  const depthMap = useMemo(() => new Map(flatRows.map((row) => [row.item.id, row.depth])), [flatRows])
 
   const mindRootLabel = `${project?.name || '未命名项目'} · ${optionLabel(PLAN_TYPE_OPTIONS, planType)}`
 
@@ -342,6 +349,48 @@ export default function SchedulePage() {
     toast.success(affected.length > 0 ? '已删除任务并清理相关关联' : '任务已删除')
   }
 
+  /** 表格批量删除：级联子孙并清理跨任务依赖/关联，返回可撤销动作 */
+  const handleGridDeleteRows = async (selected: ScheduleItem[]): Promise<GridUndoAction> => {
+    const removed = new Set<string>()
+    for (const item of selected) {
+      for (const id of collectDescendantIds(planItems, item.id)) removed.add(id)
+    }
+    const removedIds = [...removed]
+    const removedSnapshots = allItems.filter((item) => removed.has(item.id)).map((item) => ({ ...item }))
+    const patches: Array<{ id: string; patch: Partial<ScheduleItem> }> = []
+    const modifiedSnapshots: Array<{ id: string; [key: string]: any }> = []
+    for (const other of allItems) {
+      if (removed.has(other.id)) continue
+      const patch: Partial<ScheduleItem> = {}
+      let changed = false
+      if (other.linkId && removed.has(other.linkId)) {
+        patch.linkId = null
+        changed = true
+      }
+      if ((other.dependencies ?? []).some((dep) => removed.has(dep))) {
+        patch.dependencies = (other.dependencies ?? []).filter((dep) => !removed.has(dep))
+        changed = true
+      }
+      if (changed) {
+        patches.push({ id: other.id, patch })
+        modifiedSnapshots.push({ ...other })
+      }
+    }
+    await bulkDeleteRecords('scheduleItems', removedIds)
+    if (patches.length > 0) await bulkUpdateRecords('scheduleItems', patches)
+    return {
+      label: `删除 ${removedIds.length} 个任务`,
+      undo: async () => {
+        if (modifiedSnapshots.length > 0) await bulkRestoreRecords('scheduleItems', modifiedSnapshots)
+        if (removedSnapshots.length > 0) await bulkRestoreRecords('scheduleItems', removedSnapshots)
+      },
+      redo: async () => {
+        await bulkDeleteRecords('scheduleItems', removedIds)
+        if (patches.length > 0) await bulkUpdateRecords('scheduleItems', patches)
+      },
+    }
+  }
+
   const rolledUp = editing ? Boolean(progressMap.get(editing.id)?.rolledUp) : false
 
   const linkTargetPlan = LINK_TARGET_PLAN[planType]
@@ -361,121 +410,125 @@ export default function SchedulePage() {
     [planItems, editing],
   )
 
-  const columns: Column<FlatRow>[] = [
+  const columns: SpreadsheetColumn<ScheduleItem>[] = [
     {
-      key: 'name',
+      id: 'name',
       header: '任务名称',
-      width: 'minmax(200px,1.8fr)',
-      render: ({ item, depth }) => (
-        <div className="flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
-          {depth > 0 && (
-            <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />
-          )}
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-            {item.name}
-          </span>
-        </div>
+      width: 240,
+      required: true,
+      applyPatch: (value) => ({ name: String(value ?? '').trim() }),
+      render: (value) => (
+        <span className="truncate font-medium text-slate-800 dark:text-slate-100">{String(value ?? '')}</span>
       ),
     },
     {
-      key: 'startDate',
+      id: 'startDate',
       header: '开始日期',
-      width: 100,
-      sortValue: (row) => row.item.startDate,
-      render: ({ item }) => <span className="text-xs">{item.startDate || '—'}</span>,
+      width: 130,
+      type: 'date',
+      required: true,
+      getValue: (item) => item.startDate || '',
+      applyPatch: (value) => ({ startDate: String(value ?? '') }),
     },
     {
-      key: 'endDate',
+      id: 'endDate',
       header: '结束日期',
-      width: 100,
-      sortValue: (row) => row.item.endDate,
-      render: ({ item }) => <span className="text-xs">{item.endDate || '—'}</span>,
+      width: 130,
+      type: 'date',
+      required: true,
+      getValue: (item) => item.endDate || '',
+      applyPatch: (value) => ({ endDate: String(value ?? '') }),
     },
     {
-      key: 'status',
+      id: 'status',
       header: '状态',
-      width: 84,
-      render: ({ item }) => (
-        <Badge tone={optionTone(SCHEDULE_STATUS_OPTIONS, item.status)}>
-          {optionLabel(SCHEDULE_STATUS_OPTIONS, item.status)}
+      width: 100,
+      type: 'select',
+      options: SCHEDULE_STATUS_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(SCHEDULE_STATUS_OPTIONS, value as ScheduleStatus)}>
+          {optionLabel(SCHEDULE_STATUS_OPTIONS, value as string)}
         </Badge>
       ),
     },
     {
-      key: 'progress',
+      id: 'progress',
       header: '进度',
-      width: 124,
-      render: ({ item }) => {
+      width: 160,
+      type: 'number',
+      required: true,
+      readOnly: (item) => Boolean(progressMap.get(item.id)?.rolledUp),
+      getValue: (item) => progressMap.get(item.id)?.progress ?? item.progress ?? 0,
+      applyPatch: (value) => ({
+        progress: Math.min(100, Math.max(0, Math.round(Number(value) || 0))),
+      }),
+      validate: (value) => {
+        const num = Number(value)
+        if (Number.isNaN(num) || num < 0 || num > 100) return '进度需在 0–100 之间'
+        return null
+      },
+      format: (value) => `${Number(value ?? 0)}%`,
+      render: (value, item) => {
         const info = progressMap.get(item.id)
-        const value = info?.progress ?? item.progress ?? 0
+        const num = Number(value ?? 0)
         return (
-          <div
-            className="flex items-center gap-2"
-            title={info?.rolledUp ? '进度自动取子项均值' : undefined}
-          >
-            <ProgressBar value={value} className="w-14" tone={value >= 100 ? 'green' : 'blue'} />
-            <span className="w-8 text-right text-xs tabular-nums">{value}%</span>
+          <div className="flex items-center gap-2" title={info?.rolledUp ? '进度自动取子项均值' : undefined}>
+            <ProgressBar value={num} className="w-14" tone={num >= 100 ? 'green' : 'blue'} />
+            <span className="w-8 text-right text-xs tabular-nums">{num}%</span>
             {info?.rolledUp && <span className="text-[10px] text-slate-400">自动</span>}
           </div>
         )
       },
     },
     {
-      key: 'owner',
+      id: 'ownerId',
       header: '负责人',
-      width: 88,
-      render: ({ item }) => personName(item.ownerId) || '—',
-    },
-    {
-      key: 'deps',
-      header: '前置依赖',
-      width: 120,
-      render: ({ item }) => {
-        const names = (item.dependencies ?? [])
-          .map((id) => planItems.find((it) => it.id === id)?.name)
-          .filter(Boolean)
-        return (
-          <span className="truncate text-xs text-slate-500">
-            {names.length ? names.join('、') : '—'}
-          </span>
-        )
+      width: 130,
+      type: 'person',
+      getValue: (item) => item.ownerId ?? '',
+      applyPatch: (value) => ({ ownerId: value ? String(value) : null }),
+      format: (value) => personName(value ? String(value) : null),
+      parse: (text) => {
+        const name = text.trim()
+        if (!name) return null
+        const found = people.find((person) => person.id === name || person.name === name)
+        if (!found) throw new Error(`未找到负责人「${name}」`)
+        return found.id
       },
+      editor: (ctx) => <PersonCellEditor ctx={ctx} source="both" allowCreate />,
+      render: (value) => <span className="truncate">{personName(value ? String(value) : null) || '—'}</span>,
     },
     {
-      key: 'actions',
+      id: 'deps',
+      header: '前置依赖',
+      width: 160,
+      readOnly: true,
+      sortable: false,
+      getValue: (item) => {
+        const names = (item.dependencies ?? [])
+          .map((id) => allItems.find((it) => it.id === id)?.name)
+          .filter(Boolean)
+        return names.join('、')
+      },
+      render: (value) => <span className="truncate text-xs text-slate-500">{String(value ?? '') || '—'}</span>,
+    },
+    {
+      id: 'actions',
       header: '操作',
-      width: 112,
-      align: 'right',
-      render: ({ item }) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="添加子任务"
-            aria-label="添加子任务"
-            onClick={() => openCreate(item.id)}
-          >
+      width: 116,
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, item) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="添加子任务" aria-label="添加子任务" onClick={() => openCreate(item.id)}>
             <Plus className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(item)}
-          >
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(item)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="删除"
-            aria-label="删除"
-            onClick={() => setDeleting(item)}
-          >
+          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(item)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -497,7 +550,13 @@ export default function SchedulePage() {
       action={
         <Button
           variant="primary"
-          onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
+          onClick={() =>
+            view === 'mindmap'
+              ? mindRef.current?.addTopLevel()
+              : view === 'table'
+                ? gridRef.current?.addRow()
+                : openCreate(null)
+          }
         >
           <Plus className="h-3.5 w-3.5" />
           添加任务
@@ -563,7 +622,13 @@ export default function SchedulePage() {
           />
           <Button
             variant="primary"
-            onClick={() => (view === 'mindmap' ? mindRef.current?.addTopLevel() : openCreate(null))}
+            onClick={() =>
+              view === 'mindmap'
+                ? mindRef.current?.addTopLevel()
+                : view === 'table'
+                  ? gridRef.current?.addRow()
+                  : openCreate(null)
+            }
           >
             <Plus className="h-3.5 w-3.5" />
             添加任务
@@ -601,12 +666,51 @@ export default function SchedulePage() {
         ))}
 
       {view === 'table' && (
-        <DataTable
-          rows={flatRows}
+        <SpreadsheetGrid<ScheduleItem>
+          tableId={`project:${projectId}:schedule:${planType}`}
+          gridRef={gridRef}
+          rows={flatItems}
+          getRowId={(item) => item.id}
           columns={columns}
-          rowKey={(row) => row.item.id}
-          onRowClick={(row) => openEdit(row.item)}
-          empty={emptyState}
+          rowMeta={(item) => ({ indent: depthMap.get(item.id) ?? 0 })}
+          enableSorting={false}
+          createDefaults={() => ({
+            ...emptyForm(),
+            name: '',
+            parentId: null,
+            order: nextOrder(null),
+          })}
+          normalizeCreate={(draft) => ({
+            planType,
+            name: draft.name.trim(),
+            startDate: draft.startDate || todayISO(),
+            endDate: draft.endDate && draft.endDate >= (draft.startDate || todayISO())
+              ? draft.endDate
+              : draft.startDate || todayISO(),
+            status: draft.status || 'todo',
+            progress: Math.min(100, Math.max(0, Math.round(Number(draft.progress) || 0))),
+            ownerId: draft.ownerId ?? null,
+            parentId: draft.parentId ?? null,
+            linkId: null,
+            dependencies: [],
+            order: draft.order ?? 0,
+            projectId,
+          })}
+          validateRow={(row) => {
+            const errors: Record<string, string> = {}
+            if (row.startDate && row.endDate && row.endDate < row.startDate) {
+              errors.endDate = '结束日期不能早于开始日期'
+            }
+            return errors
+          }}
+          {...collectionGridProps('scheduleItems')}
+          onDeleteRows={handleGridDeleteRows}
+          deleteConfirm={{
+            title: '批量删除任务',
+            description: (count) =>
+              `确认删除选中的 ${count} 个任务吗？其子任务会一并删除，并自动清理相关依赖与跨清单关联，删除后可在表格内按 Ctrl+Z 撤销。`,
+          }}
+          emptyText={`${optionLabel(PLAN_TYPE_OPTIONS, planType)}还没有任务，点击下方“新增一行”添加`}
         />
       )}
 

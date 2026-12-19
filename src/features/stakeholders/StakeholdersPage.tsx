@@ -1,22 +1,24 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Handshake, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   Modal,
   SearchInput,
   Select,
   Textarea,
 } from '@/components/ui'
-import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
+import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
+import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { PersonCellEditor } from '@/components/grid/editors'
+import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
-import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import { deleteRecord, updateRecord } from '@/db/repo'
 import { STAKEHOLDER_TYPE_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import type { Stakeholder, StakeholderType } from '@/types/models'
 
@@ -24,13 +26,10 @@ export default function StakeholdersPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const stakeholders = useLiveRecords('stakeholders', projectId)
   const customers = useLiveRecords('customers')
-  const personMap = useMemo(
-    () => new Map(customers.map((person) => [person.id, person])),
-    [customers],
-  )
+  const personMap = useMemo(() => new Map(customers.map((person) => [person.id, person])), [customers])
+  const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Stakeholder | null>(null)
   const [form, setForm] = useState({
     personId: null as string | null,
@@ -51,110 +50,85 @@ export default function StakeholdersPage() {
     })
   }, [stakeholders, personMap, search])
 
-  const openCreate = () => {
-    setEditing(null)
-    setForm({ personId: null, identity: 'client', matters: '', notes: '' })
-    setModalOpen(true)
-  }
-
   const openEdit = (item: Stakeholder) => {
     setEditing(item)
-    setForm({
-      personId: item.personId,
-      identity: item.identity,
-      matters: item.matters,
-      notes: item.notes,
-    })
-    setModalOpen(true)
+    setForm({ personId: item.personId, identity: item.identity, matters: item.matters, notes: item.notes })
   }
 
   const handleSave = async () => {
-    const personId = form.personId
-    if (!personId) {
+    if (!editing) return
+    if (!form.personId) {
       toast.error('请选择或新建客户档案')
       return
     }
-    if (editing) {
-      await updateRecord('stakeholders', editing.id, { ...form, personId })
-      toast.success('相关方已更新')
-    } else {
-      await createRecord('stakeholders', { ...form, personId, projectId })
-      toast.success('相关方已添加，档案已同步到客户中心')
-    }
-    setModalOpen(false)
+    await updateRecord('stakeholders', editing.id, { ...form, personId: form.personId })
+    toast.success('相关方已更新')
+    setEditing(null)
   }
 
-  const columns: Column<Stakeholder>[] = [
+  const columns: SpreadsheetColumn<Stakeholder>[] = [
     {
-      key: 'name',
+      id: 'personId',
       header: '姓名',
-      width: 120,
-      sortValue: (row) => personMap.get(row.personId)?.name ?? '',
-      render: (row) => (
+      width: 140,
+      required: true,
+      type: 'person',
+      getValue: (row) => row.personId,
+      applyPatch: (value) => ({ personId: String(value ?? '') }),
+      format: (value) => personMap.get(String(value))?.name ?? '',
+      parse: (text) => {
+        const trimmed = text.trim()
+        const found = customers.find(
+          (person) => person.id === trimmed || person.name === trimmed || `${person.name}（${person.organization}）` === trimmed,
+        )
+        if (!found) throw new Error(trimmed ? `客户中心未找到「${trimmed}」` : '请选择客户档案')
+        return found.id
+      },
+      editor: (ctx) => <PersonCellEditor ctx={ctx} source="customer" allowCreate />,
+      render: (value) => (
         <span className="font-medium text-slate-800 dark:text-slate-100">
-          {personMap.get(row.personId)?.name ?? '（客户档案已删除）'}
+          {personMap.get(String(value))?.name ?? '（客户档案已删除）'}
         </span>
       ),
     },
     {
-      key: 'company',
+      id: 'company',
       header: '单位 / 岗位',
-      width: 180,
-      render: (row) => {
+      width: 190,
+      readOnly: true,
+      getValue: (row) => {
         const person = personMap.get(row.personId)
-        return person
-          ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}`
-          : '—'
+        return person ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}` : '—'
       },
     },
     {
-      key: 'identity',
+      id: 'identity',
       header: '身份',
-      width: 90,
-      sortValue: (row) => row.identity,
-      render: (row) => (
-        <Badge tone={optionTone(STAKEHOLDER_TYPE_OPTIONS, row.identity)}>
-          {optionLabel(STAKEHOLDER_TYPE_OPTIONS, row.identity)}
+      width: 100,
+      type: 'select',
+      options: STAKEHOLDER_TYPE_OPTIONS,
+      required: true,
+      render: (value) => (
+        <Badge tone={optionTone(STAKEHOLDER_TYPE_OPTIONS, value as StakeholderType)}>
+          {optionLabel(STAKEHOLDER_TYPE_OPTIONS, value as string)}
         </Badge>
       ),
     },
+    { id: 'matters', header: '对接事项', width: 240, type: 'textarea' },
+    { id: 'notes', header: '核心诉求 / 沟通注意事项', width: 280, type: 'textarea' },
     {
-      key: 'matters',
-      header: '对接事项',
-      width: 200,
-      render: (row) => <span className="truncate">{row.matters || '—'}</span>,
-    },
-    {
-      key: 'notes',
-      header: '核心诉求 / 沟通注意事项',
-      render: (row) => <span className="truncate">{row.notes || '—'}</span>,
-    },
-    {
-      key: 'actions',
+      id: 'actions',
       header: '操作',
       width: 84,
-      align: 'right',
-      render: (row) => (
-        <div
-          className="flex items-center justify-end gap-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="编辑"
-            aria-label="编辑"
-            onClick={() => openEdit(row)}
-          >
+      readOnly: true,
+      sortable: false,
+      hideable: false,
+      render: (_value, row) => (
+        <div className="flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" title="详情编辑" aria-label="编辑" onClick={() => openEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="移除"
-            aria-label="移除"
-            onClick={() => setDeleting(row)}
-          >
+          <Button variant="ghost" size="icon-sm" title="移除" aria-label="移除" onClick={() => setDeleting(row)}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -166,57 +140,50 @@ export default function StakeholdersPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">
-            相关方管理
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-400">
-            记录客户及外部干系人的对接事项、诉求与沟通注意事项
-          </p>
+          <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">相关方管理</h2>
+          <p className="mt-0.5 text-xs text-slate-400">记录客户及外部干系人的对接事项、诉求与沟通注意事项</p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="搜索相关方…"
-            className="w-48"
-          />
-          <Button variant="primary" onClick={openCreate}>
+          <SearchInput value={search} onChange={setSearch} placeholder="搜索相关方…" className="w-48" />
+          <Button variant="primary" onClick={() => gridRef.current?.addRow()}>
             <Plus className="h-3.5 w-3.5" />
             添加相关方
           </Button>
         </div>
       </div>
 
-      <DataTable
+      <SpreadsheetGrid<Stakeholder>
+        tableId={`project:${projectId}:stakeholders`}
+        gridRef={gridRef}
         rows={filtered}
+        getRowId={(row) => row.id}
         columns={columns}
-        rowKey={(row) => row.id}
-        onRowClick={openEdit}
-        empty={
-          <EmptyState
-            icon={<Handshake className="h-5 w-5" />}
-            title={stakeholders.length === 0 ? '还没有相关方' : '没有匹配的相关方'}
-            description="登记客户、供应商、合作方等外部干系人，避免沟通时遗漏关键诉求。"
-            action={
-              stakeholders.length === 0 ? (
-                <Button variant="primary" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  添加相关方
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        createDefaults={() => ({ personId: '', identity: 'client', matters: '', notes: '' })}
+        normalizeCreate={(draft) => ({
+          personId: draft.personId,
+          identity: draft.identity,
+          matters: draft.matters,
+          notes: draft.notes,
+          projectId,
+        })}
+        {...collectionGridProps('stakeholders')}
+        onDeleteRows={async (rows) => deleteRowsWithUndo('stakeholders', rows)}
+        deleteConfirm={{
+          title: '批量移除相关方',
+          description: (count) => `确认从本项目移除选中的 ${count} 条相关方吗？不会删除客户中心档案，移除后可在表格内按 Ctrl+Z 撤销。`,
+          confirmText: '移除',
+        }}
+        emptyText="还没有相关方，点击下方“新增一行”添加"
       />
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? '编辑相关方' : '添加相关方'}
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title="编辑相关方"
         size="md"
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setEditing(null)}>取消</Button>
             <Button variant="primary" onClick={() => void handleSave()}>
               保存
             </Button>
@@ -235,9 +202,7 @@ export default function StakeholdersPage() {
           <Field label="身份">
             <Select
               value={form.identity}
-              onChange={(event) =>
-                setForm({ ...form, identity: event.target.value as StakeholderType })
-              }
+              onChange={(event) => setForm({ ...form, identity: event.target.value as StakeholderType })}
             >
               {STAKEHOLDER_TYPE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -247,20 +212,10 @@ export default function StakeholdersPage() {
             </Select>
           </Field>
           <Field label="对接事项">
-            <Textarea
-              rows={2}
-              value={form.matters}
-              onChange={(event) => setForm({ ...form, matters: event.target.value })}
-              placeholder="对接的业务内容、负责的决策范围"
-            />
+            <Textarea rows={2} value={form.matters} onChange={(event) => setForm({ ...form, matters: event.target.value })} />
           </Field>
           <Field label="核心诉求 / 沟通注意事项">
-            <Textarea
-              rows={3}
-              value={form.notes}
-              onChange={(event) => setForm({ ...form, notes: event.target.value })}
-              placeholder="关键诉求、沟通偏好、避坑提醒"
-            />
+            <Textarea rows={3} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
           </Field>
         </div>
       </Modal>

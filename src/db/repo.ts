@@ -21,6 +21,7 @@ import type {
   ScopeNode,
   Stakeholder,
   SyncConfig,
+  TablePreference,
   TeamMember,
   Template,
 } from '@/types/models'
@@ -56,6 +57,7 @@ export interface CollectionMap {
   manualEvents: ManualEvent
   aiConversations: AIConversation
   operationLogs: OperationLog
+  tablePreferences: TablePreference
 }
 
 export type CollectionName = keyof CollectionMap
@@ -171,6 +173,78 @@ export async function bulkDeleteRecords<K extends CollectionName>(
     if (next.length > 0) await table.bulkPut(next as never)
   })
   emitDataChanged()
+}
+
+/** 批量恢复被软删除的记录（表格撤销 / 重做使用） */
+export async function bulkRestoreRecords<K extends CollectionName>(
+  collection: K,
+  rows: Array<Partial<CollectionMap[K]> & Record<string, any>>,
+): Promise<void> {
+  if (rows.length === 0) return
+  const table = tableOf(collection)
+  const ts = Date.now()
+  await db.transaction('rw', table, async () => {
+    const next = rows.map((row) => ({
+      ...(row as AnyRecord),
+      id: String(row.id),
+      deleted: false,
+      updatedAt: ts,
+    }))
+    await table.bulkPut(next as never[])
+  })
+  emitDataChanged()
+}
+
+/**
+ * 表格批量写入：同一事务内完成更新与新增记录，只触发一次变更通知。
+ * 多格粘贴 / 批量编辑都通过这里落库，保证原子性；返回新建记录供撤销重做使用。
+ */
+export async function bulkApplyRecords<K extends CollectionName>(
+  collection: K,
+  updates: Array<{ id: string; patch: Partial<CollectionMap[K]> & Record<string, any> }>,
+  creates: Array<Record<string, any>> = [],
+): Promise<{ created: Array<{ id: string; data: CollectionMap[K] }> }> {
+  if (updates.length === 0 && creates.length === 0) return { created: [] }
+  const table = tableOf(collection)
+  const ts = Date.now()
+  const created: Array<{ id: string; data: CollectionMap[K] }> = []
+  await db.transaction('rw', table, async () => {
+    if (updates.length > 0) {
+      const ids = updates.map((item) => item.id)
+      const existing = await table.bulkGet(ids)
+      const next: CollectionMap[K][] = []
+      updates.forEach((item, index) => {
+        const current = existing[index]
+        if (!current) return
+        next.push({
+          ...current,
+          ...item.patch,
+          id: item.id,
+          updatedAt: ts,
+        } as CollectionMap[K])
+      })
+      if (next.length > 0) await table.bulkPut(next)
+    }
+    if (creates.length > 0) {
+      const next = creates.map((data, index) => {
+        const id = typeof data.id === 'string' && !data.id.startsWith('__draft__') && data.id
+          ? data.id
+          : `${ts.toString(36)}-${index}-${uid()}`
+        const record = {
+          ...data,
+          id,
+          createdAt: typeof data.createdAt === 'number' ? data.createdAt : ts,
+          updatedAt: ts,
+          deleted: false,
+        } as CollectionMap[K]
+        created.push({ id, data: record })
+        return record
+      })
+      await table.bulkPut(next)
+    }
+  })
+  emitDataChanged()
+  return { created }
 }
 
 export async function touchProject(projectId: string): Promise<void> {
