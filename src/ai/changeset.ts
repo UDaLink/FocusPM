@@ -29,11 +29,60 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 }
 
+const CUSTOM_VALUES_KEY = 'customValues'
+const CUSTOM_FIELD_PREFIX = 'customValues.'
+
+/** 把 customValues 中的每个自定义列打平成独立字段路径 `customValues.<fieldId>`，以复用字段级冲突与撤销 */
+function flattenRow(row: AnyRow | null | undefined): Record<string, unknown> {
+  if (!row) return {}
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(row)) {
+    if (key === CUSTOM_VALUES_KEY) continue
+    result[key] = value
+  }
+  const customValues = row[CUSTOM_VALUES_KEY]
+  if (customValues && typeof customValues === 'object' && !Array.isArray(customValues)) {
+    for (const [fieldId, value] of Object.entries(customValues as Record<string, unknown>)) {
+      result[`${CUSTOM_FIELD_PREFIX}${fieldId}`] = value
+    }
+  }
+  return result
+}
+
+function getFieldValue(row: AnyRow | null | undefined, field: string): unknown {
+  if (!row) return undefined
+  if (field.startsWith(CUSTOM_FIELD_PREFIX)) {
+    const fieldId = field.slice(CUSTOM_FIELD_PREFIX.length)
+    return row[CUSTOM_VALUES_KEY]?.[fieldId]
+  }
+  return row[field]
+}
+
+/** 在行对象上写入字段（自动处理 customValues 嵌套；undefined 表示删除该自定义列值） */
+function setFieldValue(row: AnyRow, field: string, value: unknown): void {
+  if (field.startsWith(CUSTOM_FIELD_PREFIX)) {
+    const fieldId = field.slice(CUSTOM_FIELD_PREFIX.length)
+    const current = row[CUSTOM_VALUES_KEY]
+    const next: Record<string, unknown> =
+      current && typeof current === 'object' && !Array.isArray(current) ? { ...current } : {}
+    if (value === undefined) delete next[fieldId]
+    else next[fieldId] = value
+    row[CUSTOM_VALUES_KEY] = next
+    return
+  }
+  if (value === undefined) delete row[field]
+  else row[field] = value
+}
+
 function changedFieldKeys(before: AnyRow | null | undefined, after: AnyRow | null | undefined): string[] {
   if (!after) return []
-  if (!before) return Object.keys(after).filter((key) => !META_FIELDS.has(key))
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-  return [...keys].filter((key) => !META_FIELDS.has(key) && !sameValue(before[key], after[key]))
+  if (!before) return Object.keys(flattenRow(after)).filter((key) => !META_FIELDS.has(key))
+  const beforeFlat = flattenRow(before)
+  const afterFlat = flattenRow(after)
+  const keys = new Set([...Object.keys(beforeFlat), ...Object.keys(afterFlat)])
+  return [...keys].filter(
+    (key) => !META_FIELDS.has(key) && !sameValue(beforeFlat[key], afterFlat[key]),
+  )
 }
 
 async function softDeleteChildren(
@@ -110,16 +159,17 @@ export async function detectChangeSetConflicts(changeSet: ChangeSet): Promise<Fi
     const current = (await table.get(item.recordId)) as AnyRow | undefined
     if (!current || current.deleted) continue
     for (const field of changedFieldKeys(item.before, item.after)) {
-      const aiValue = item.after[field]
-      if (sameValue(current[field], aiValue)) continue
-      if (!sameValue(current[field], item.before[field])) {
+      const aiValue = getFieldValue(item.after, field)
+      const currentValue = getFieldValue(current, field)
+      if (sameValue(currentValue, aiValue)) continue
+      if (!sameValue(currentValue, getFieldValue(item.before, field))) {
         conflicts.push({
           id: `${item.collection}:${item.recordId}:${field}`,
           collection: item.collection,
           recordId: item.recordId,
           recordLabel: item.label,
           field,
-          mine: current[field],
+          mine: currentValue,
           ai: aiValue,
         })
       }
@@ -165,12 +215,23 @@ export async function applyChangeSet(
         if (!existing || existing.deleted) {
           throw new Error(`待修改的记录不存在：${item.label}`)
         }
-        const patch: AnyRow = {}
         const hasBaseline = Boolean(item.before)
+        const merged: AnyRow = {
+          ...existing,
+          customValues:
+            existing.customValues && typeof existing.customValues === 'object'
+              ? { ...existing.customValues }
+              : existing.customValues,
+          id: item.recordId,
+          createdAt: existing.createdAt ?? ts,
+          updatedAt: ts,
+          deleted: false,
+        }
+        let touched = false
         for (const field of changedFieldKeys(item.before, item.after)) {
-          const aiValue = (item.after as AnyRow)[field]
-          const beforeValue = (item.before as AnyRow | undefined)?.[field]
-          const currentValue = existing[field]
+          const aiValue = getFieldValue(item.after, field)
+          const beforeValue = getFieldValue(item.before, field)
+          const currentValue = getFieldValue(existing, field)
           // 用户当前值已经等于 AI 目标值：无需重复写入
           if (sameValue(currentValue, aiValue)) continue
           if (hasBaseline) {
@@ -180,16 +241,16 @@ export async function applyChangeSet(
               if (choice !== 'ai') continue
             }
           }
-          patch[field] = aiValue
+          setFieldValue(merged, field, aiValue)
+          touched = true
         }
-        if (Object.keys(patch).length === 0) continue
-        const merged: AnyRow = {
-          ...existing,
-          ...patch,
-          id: item.recordId,
-          createdAt: existing.createdAt ?? ts,
-          updatedAt: ts,
-          deleted: false,
+        if (!touched) continue
+        if (
+          merged.customValues &&
+          typeof merged.customValues === 'object' &&
+          Object.keys(merged.customValues).length === 0
+        ) {
+          delete merged.customValues
         }
         await table.put(merged)
         changes.push({
@@ -261,9 +322,9 @@ export async function detectUndoConflicts(log: OperationLog): Promise<FieldConfl
       for (const field of changedFieldKeys(change.before, change.after)) {
         const key = `${change.collection}:${change.recordId}:${field}`
         if (seen.has(key)) continue
-        const currentValue = current[field]
-        const writtenValue = change.after[field]
-        const originalValue = change.before[field]
+        const currentValue = getFieldValue(current, field)
+        const writtenValue = getFieldValue(change.after, field)
+        const originalValue = getFieldValue(change.before, field)
         if (!sameValue(currentValue, writtenValue) && !sameValue(currentValue, originalValue)) {
           seen.add(key)
           conflicts.push({
@@ -278,9 +339,7 @@ export async function detectUndoConflicts(log: OperationLog): Promise<FieldConfl
         }
       }
     } else if (change.kind === 'create' && change.after && !current.deleted) {
-      const changedSince = Object.keys(change.after)
-        .filter((key) => !META_FIELDS.has(key))
-        .some((key) => !sameValue(current[key], change.after?.[key]))
+      const changedSince = changedFieldKeys(change.after, current).length > 0
       if (changedSince) {
         const key = `${change.collection}:${change.recordId}:__record__`
         if (!seen.has(key)) {
@@ -318,18 +377,20 @@ export async function undoOperationLog(
       if (change.kind === 'create') {
         const existing = (await table.get(change.recordId)) as AnyRow | undefined
         if (!existing || existing.deleted) continue
-        const changedSince =
-          change.after &&
-          Object.keys(change.after)
-            .filter((key) => !META_FIELDS.has(key))
-            .some((key) => !sameValue(existing[key], change.after?.[key]))
+        const changedSince = Boolean(change.after) && changedFieldKeys(change.after, existing).length > 0
         const key = `${change.collection}:${change.recordId}:__record__`
         if (changedSince && (resolutions[key] ?? 'mine') !== 'ai') continue
         await table.put({ ...existing, deleted: true, updatedAt: ts })
       } else if (change.kind === 'update') {
         const existing = (await table.get(change.recordId)) as AnyRow | undefined
         if (!existing || !change.before) continue
-        const restored: AnyRow = { ...existing }
+        const restored: AnyRow = {
+          ...existing,
+          customValues:
+            existing.customValues && typeof existing.customValues === 'object'
+              ? { ...existing.customValues }
+              : existing.customValues,
+        }
         let touched = false
         // 级联软删除也以 update 记录（deleted 字段变化），撤销时一并还原
         if (Boolean(existing.deleted) !== Boolean(change.before.deleted) &&
@@ -339,9 +400,9 @@ export async function undoOperationLog(
         }
         if (existing.deleted && change.before.deleted) continue
         for (const field of changedFieldKeys(change.before, change.after)) {
-          const currentValue = existing[field]
-          const writtenValue = change.after?.[field]
-          const originalValue = change.before[field]
+          const currentValue = getFieldValue(existing, field)
+          const writtenValue = getFieldValue(change.after, field)
+          const originalValue = getFieldValue(change.before, field)
           const isConflict =
             !sameValue(currentValue, writtenValue) && !sameValue(currentValue, originalValue)
           if (isConflict) {
@@ -349,11 +410,18 @@ export async function undoOperationLog(
             if ((resolutions[key] ?? 'mine') !== 'ai') continue
           }
           if (!sameValue(currentValue, originalValue)) {
-            restored[field] = originalValue
+            setFieldValue(restored, field, originalValue)
             touched = true
           }
         }
         if (touched) {
+          if (
+            restored.customValues &&
+            typeof restored.customValues === 'object' &&
+            Object.keys(restored.customValues).length === 0
+          ) {
+            delete restored.customValues
+          }
           restored.updatedAt = ts
           await table.put(restored)
         }

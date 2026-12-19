@@ -13,6 +13,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
@@ -49,6 +51,8 @@ export default function RetrospectivePage() {
   const templates = useLiveRecords('templates')
   const retroTemplates = templates.filter((template) => template.category === 'retrospective')
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'retrospectives', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const rows = useMemo(
     () => [...retrospectives].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -64,6 +68,7 @@ export default function RetrospectivePage() {
 
   const openEdit = (retro: Retrospective) => {
     setEditing(retro)
+    cfForm.start(retro)
     setForm({
       good: retro.good,
       bad: retro.bad,
@@ -80,6 +85,7 @@ export default function RetrospectivePage() {
     const parsed = applyRetroTemplate(template.content)
     const target = rows[0] ?? null
     setEditing(target)
+    cfForm.start(target ?? undefined)
     const base: RetroForm = target
       ? { good: target.good, bad: target.bad, improvements: target.improvements, reusable: target.reusable }
       : { ...EMPTY }
@@ -98,13 +104,25 @@ export default function RetrospectivePage() {
   }
 
   const handleSave = async () => {
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     setSaving(true)
     try {
       if (editing) {
-        await updateRecord('retrospectives', editing.id, form)
+        await updateRecord('retrospectives', editing.id, {
+          ...form,
+          customValues: cfForm.build(editing),
+        })
         toast.success('复盘已更新')
       } else {
-        await createRecord('retrospectives', { ...form, projectId })
+        await createRecord('retrospectives', {
+          ...form,
+          projectId,
+          customValues: cfForm.build(),
+        })
         toast.success('复盘已创建')
       }
       setModalOpen(false)
@@ -190,6 +208,8 @@ export default function RetrospectivePage() {
         rows={rows}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="项目复盘"
         createDefaults={() => ({ ...EMPTY })}
         normalizeCreate={(draft) => ({
           good: draft.good ?? '',
@@ -239,6 +259,9 @@ export default function RetrospectivePage() {
               />
             </Field>
           ))}
+          <div className="lg:col-span-2">
+            <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
+          </div>
         </div>
       </Modal>
 

@@ -18,6 +18,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { db } from '@/db/db'
 import { useAllSyncedData, useProjects } from '@/db/hooks'
@@ -55,6 +57,8 @@ export default function ProjectListPage() {
   const projects = useProjects()
   const all = useAllSyncedData()
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'projects' })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all')
@@ -66,10 +70,15 @@ export default function ProjectListPage() {
     const keyword = search.trim().toLowerCase()
     return projects.filter((project) => {
       if (statusFilter !== 'all' && project.status !== statusFilter) return false
-      if (keyword && !`${project.name} ${project.description}`.toLowerCase().includes(keyword)) return false
+      if (
+        keyword &&
+        !`${project.name} ${project.description}`.toLowerCase().includes(keyword) &&
+        !cf.matchesSearch(project, keyword)
+      )
+        return false
       return true
     })
-  }, [projects, search, statusFilter])
+  }, [projects, search, statusFilter, cf])
 
   const statsMap = useMemo(() => {
     const map = new Map<
@@ -98,6 +107,7 @@ export default function ProjectListPage() {
 
   const openEdit = (project: Project) => {
     setEditing(project)
+    cfForm.start(project)
     setForm({
       name: project.name,
       description: project.description,
@@ -117,7 +127,16 @@ export default function ProjectListPage() {
       toast.error('结束日期不能早于开始日期')
       return
     }
-    await updateRecord('projects', editing.id, { ...form, name: form.name.trim() })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord('projects', editing.id, {
+      ...form,
+      name: form.name.trim(),
+      customValues: cfForm.build(editing),
+    })
     toast.success('项目已更新')
     setEditing(null)
   }
@@ -293,6 +312,8 @@ export default function ProjectListPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="项目中心"
         createDefaults={() => ({
           ...emptyForm(),
           pinned: false,
@@ -371,6 +392,7 @@ export default function ProjectListPage() {
               <Input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} />
             </Field>
           </div>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

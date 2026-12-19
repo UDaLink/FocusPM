@@ -10,7 +10,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import type { ChangeItem, ChangeSet, SyncCollection } from '@/types/models'
+import type { ChangeItem, ChangeSet, SyncCollection, TableField } from '@/types/models'
+import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
+import { formatCustomValue, type PersonLite } from '@/components/grid/customFieldModel'
 import { COLLECTION_ENTITY_LABELS } from '@/types/models'
 import { Badge, Button, Checkbox, Input, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -129,7 +131,42 @@ const ENUM_DISPLAY: Record<string, Record<string, string>> = {
   },
 }
 
-function displayValue(key: string, value: unknown): string {
+const CUSTOM_PREFIX = 'customValues.'
+function customFieldFromKey(key: string, fieldsById?: Map<string, TableField>): TableField | undefined {
+  if (!key.startsWith(CUSTOM_PREFIX)) return undefined
+  return fieldsById?.get(key.slice(CUSTOM_PREFIX.length))
+}
+function fieldLabel(key: string, fieldsById?: Map<string, TableField>): string {
+  const field = customFieldFromKey(key, fieldsById)
+  if (field) return `自定义·${field.name}`
+  return FIELD_LABELS[key] ?? key
+}
+function flattenValues(row: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  if (!row) return {}
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'customValues') continue
+    result[key] = value
+  }
+  const customValues = row.customValues
+  if (customValues && typeof customValues === 'object' && !Array.isArray(customValues)) {
+    for (const [fieldId, value] of Object.entries(customValues as Record<string, unknown>)) {
+      result[`${CUSTOM_PREFIX}${fieldId}`] = value
+    }
+  }
+  return result
+}
+
+function displayValue(
+  key: string,
+  value: unknown,
+  field?: TableField,
+  peopleById?: Map<string, PersonLite>,
+): string {
+  if (field) {
+    const text = formatCustomValue(field, value, peopleById)
+    return text || '—'
+  }
   if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (Array.isArray(value)) return value.length ? JSON.stringify(value) : '—'
@@ -140,16 +177,18 @@ function displayValue(key: string, value: unknown): string {
 
 function editableKeys(item: ChangeItem): string[] {
   if (item.kind === 'delete') return []
+  const after = flattenValues(item.after)
   if (item.kind === 'update' && item.before && item.after) {
-    return Object.keys(item.after).filter(
+    const before = flattenValues(item.before)
+    return Object.keys(after).filter(
       (key) =>
         !META_KEYS.has(key) &&
-        JSON.stringify(item.after?.[key]) !== JSON.stringify(item.before?.[key]),
+        JSON.stringify(after[key] ?? null) !== JSON.stringify(before[key] ?? null),
     )
   }
-  return Object.keys(item.after ?? {}).filter((key) => {
+  return Object.keys(after).filter((key) => {
     if (META_KEYS.has(key) || key === 'projectId') return false
-    const value = item.after?.[key]
+    const value = after[key]
     return (
       value !== '' &&
       value !== null &&
@@ -162,10 +201,12 @@ function editableKeys(item: ChangeItem): string[] {
 function ValueEditor({
   fieldKey,
   value,
+  customField,
   onChange,
 }: {
   fieldKey: string
   value: unknown
+  customField?: TableField
   onChange: (value: unknown) => void
 }) {
   if (typeof value === 'boolean') {
@@ -221,7 +262,7 @@ function ValueEditor({
       </pre>
     )
   }
-  if (LONG_TEXT_KEYS.has(fieldKey) || String(value ?? '').length > 40) {
+  if (customField?.type === 'textarea' || LONG_TEXT_KEYS.has(fieldKey) || String(value ?? '').length > 40) {
     return (
       <Textarea
         rows={2}
@@ -240,33 +281,48 @@ function ValueEditor({
   )
 }
 
-function ReadonlyFields({ item }: { item: ChangeItem }) {
-  const keys = useMemo(() => {
+function ReadonlyFields({
+  item,
+  fieldsById,
+  peopleById,
+}: {
+  item: ChangeItem
+  fieldsById: Map<string, TableField>
+  peopleById: Map<string, PersonLite>
+}) {
+  const values = useMemo(() => {
     const source = item.kind === 'delete' ? item.before : item.after
-    if (!source) return []
-    return Object.keys(source).filter((key) => {
-      if (META_KEYS.has(key) || key === 'projectId') return false
-      const value = source[key]
-      return (
-        value !== '' &&
-        value !== null &&
-        value !== undefined &&
-        !(Array.isArray(value) && value.length === 0)
+    const flat = flattenValues(source)
+    const result: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(flat)) {
+      if (META_KEYS.has(key) || key === 'projectId') continue
+      if (
+        value === '' ||
+        value === null ||
+        value === undefined ||
+        (Array.isArray(value) && value.length === 0)
       )
-    })
+        continue
+      result[key] = value
+    }
+    return result
   }, [item])
 
+  const keys = Object.keys(values)
   if (keys.length === 0) return <p className="text-xs text-slate-400">无字段内容</p>
   return (
     <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
-      {keys.map((key) => (
-        <div key={key} className="contents">
-          <dt className="truncate text-slate-400">{FIELD_LABELS[key] ?? key}</dt>
-          <dd className="min-w-0 break-words whitespace-pre-wrap text-slate-700 dark:text-slate-200">
-            {displayValue(key, (item.kind === 'delete' ? item.before : item.after)?.[key])}
-          </dd>
-        </div>
-      ))}
+      {keys.map((key) => {
+        const field = customFieldFromKey(key, fieldsById)
+        return (
+          <div key={key} className="contents">
+            <dt className="truncate text-slate-400">{fieldLabel(key, fieldsById)}</dt>
+            <dd className="min-w-0 break-words whitespace-pre-wrap text-slate-700 dark:text-slate-200">
+              {displayValue(key, values[key], field, peopleById)}
+            </dd>
+          </div>
+        )
+      })}
     </dl>
   )
 }
@@ -291,6 +347,22 @@ export function ChangeSetCard({
     return initial
   })
   const [busy, setBusy] = useState(false)
+  const tableFields = useLiveRecords('tableFields')
+  const directory = usePersonDirectory()
+  const fieldsById = useMemo(
+    () => new Map(tableFields.map((field) => [field.id, field])),
+    [tableFields],
+  )
+  const peopleById = useMemo(
+    () =>
+      new Map<string, PersonLite>(
+        directory.map((person) => [
+          person.id,
+          { id: person.id, name: person.name, organization: person.organization, source: person.source },
+        ]),
+      ),
+    [directory],
+  )
 
   useEffect(() => {
     setDraft(changeSet)
@@ -309,10 +381,16 @@ export function ChangeSetCard({
   const setField = (itemId: string, fieldKey: string, value: unknown) => {
     updateItem(itemId, (item) => {
       if (item.kind === 'delete') return item
-      return {
-        ...item,
-        after: { ...(item.after ?? {}), [fieldKey]: value },
+      const after: Record<string, unknown> = { ...(item.after ?? {}) }
+      if (fieldKey.startsWith(CUSTOM_PREFIX)) {
+        const fieldId = fieldKey.slice(CUSTOM_PREFIX.length)
+        const customValues = { ...((after.customValues as Record<string, unknown>) ?? {}) }
+        customValues[fieldId] = value
+        after.customValues = customValues
+      } else {
+        after[fieldKey] = value
       }
+      return { ...item, after }
     })
   }
 
@@ -352,7 +430,6 @@ export function ChangeSetCard({
           const Icon = meta.icon
           const open = expanded[item.id] ?? false
           const keys = editableKeys(item)
-          const source = item.kind === 'delete' ? item.before : item.after
           return (
             <div key={item.id} className={cn('px-3 py-2', !pending && 'opacity-80')}>
               <div className="flex items-center gap-2">
@@ -396,32 +473,38 @@ export function ChangeSetCard({
                       <p className="text-xs text-slate-400">无字段变更</p>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {keys.map((key) => (
-                          <div
-                            key={key}
-                            className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-x-3 gap-y-1"
-                          >
-                            <span className="pt-1 text-[11px] text-slate-400">
-                              {FIELD_LABELS[key] ?? key}
-                            </span>
-                            <div className="min-w-0">
-                              <ValueEditor
-                                fieldKey={key}
-                                value={source?.[key]}
-                                onChange={(value) => setField(item.id, key, value)}
-                              />
-                              {item.kind === 'update' && item.before && (
-                                <p className="mt-0.5 truncate text-[10px] text-slate-400">
-                                  原值：{displayValue(key, item.before[key])}
-                                </p>
-                              )}
+                        {keys.map((key) => {
+                          const field = customFieldFromKey(key, fieldsById)
+                          const flatAfter = flattenValues(item.after)
+                          const flatBefore = flattenValues(item.before)
+                          return (
+                            <div
+                              key={key}
+                              className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-x-3 gap-y-1"
+                            >
+                              <span className="pt-1 text-[11px] text-slate-400">
+                                {fieldLabel(key, fieldsById)}
+                              </span>
+                              <div className="min-w-0">
+                                <ValueEditor
+                                  fieldKey={key}
+                                  value={flatAfter[key]}
+                                  customField={field}
+                                  onChange={(value) => setField(item.id, key, value)}
+                                />
+                                {item.kind === 'update' && item.before && (
+                                  <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                                    原值：{displayValue(key, flatBefore[key], field, peopleById)}
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     )
                   ) : (
-                    <ReadonlyFields item={item} />
+                    <ReadonlyFields item={item} fieldsById={fieldsById} peopleById={peopleById} />
                   )}
                 </div>
               )}

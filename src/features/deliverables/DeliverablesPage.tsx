@@ -15,6 +15,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -26,6 +28,8 @@ export default function DeliverablesPage() {
   const deliverables = useLiveRecords('deliverables', projectId)
   const resources = useLiveRecords('projectResources', projectId)
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'deliverables', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | DeliverableStatus>('all')
@@ -51,12 +55,16 @@ export default function DeliverablesPage() {
     return deliverables.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false
       if (!keyword) return true
-      return `${item.name} ${item.stage} ${item.acceptanceCriteria}`.toLowerCase().includes(keyword)
+      return (
+        `${item.name} ${item.stage} ${item.acceptanceCriteria}`.toLowerCase().includes(keyword) ||
+        cf.matchesSearch(item, keyword)
+      )
     })
-  }, [deliverables, search, statusFilter])
+  }, [deliverables, search, statusFilter, cf])
 
   const openEdit = (item: Deliverable) => {
     setEditing(item)
+    cfForm.start(item)
     setForm({
       name: item.name,
       stage: item.stage,
@@ -74,8 +82,17 @@ export default function DeliverablesPage() {
       toast.error('请填写交付物名称')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
-      await updateRecord('deliverables', editing.id, { ...form, name: form.name.trim() })
+      await updateRecord('deliverables', editing.id, {
+        ...form,
+        name: form.name.trim(),
+        customValues: cfForm.build(editing),
+      })
       toast.success('交付物已更新')
       setEditing(null)
     } catch (error) {
@@ -177,6 +194,8 @@ export default function DeliverablesPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="交付物管理"
         createDefaults={() => ({
           name: '',
           stage: '',
@@ -267,6 +286,7 @@ export default function DeliverablesPage() {
               </Select>
             </Field>
           </div>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

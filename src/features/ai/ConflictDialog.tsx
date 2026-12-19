@@ -1,11 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import type { ConflictResolution, ConflictResolutionMap, FieldConflict } from '@/ai/changeset'
 import { Badge, Button, Modal } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
+import { formatCustomValue, type PersonLite } from '@/components/grid/customFieldModel'
+import type { TableField } from '@/types/models'
 import { FIELD_LABELS } from './ChangeSetCard'
 
-function displayValue(field: string, value: unknown): string {
+const CUSTOM_PREFIX = 'customValues.'
+
+function displayValue(
+  field: string,
+  value: unknown,
+  customField?: TableField,
+  peopleById?: Map<string, PersonLite>,
+): string {
+  if (customField) {
+    const text = formatCustomValue(customField, value, peopleById)
+    return text || '—'
+  }
   if (field === '__record__') {
     if (value === null || value === undefined) return '删除这条记录'
     return '保留当前记录内容'
@@ -38,6 +52,22 @@ export function ConflictDialog({
   onConfirm: (resolutions: ConflictResolutionMap) => Promise<void> | void
 }) {
   const [choices, setChoices] = useState<Record<string, ConflictResolution>>({})
+  const tableFields = useLiveRecords('tableFields')
+  const directory = usePersonDirectory()
+  const fieldsById = useMemo(
+    () => new Map(tableFields.map((field) => [field.id, field])),
+    [tableFields],
+  )
+  const peopleById = useMemo(
+    () =>
+      new Map<string, PersonLite>(
+        directory.map((person) => [
+          person.id,
+          { id: person.id, name: person.name, organization: person.organization, source: person.source },
+        ]),
+      ),
+    [directory],
+  )
 
   useEffect(() => {
     if (open) setChoices({})
@@ -78,6 +108,16 @@ export function ConflictDialog({
         ) : (
           conflicts.map((conflict) => {
             const choice = choices[conflict.id] ?? 'mine'
+            const customFieldId = conflict.field.startsWith(CUSTOM_PREFIX)
+              ? conflict.field.slice(CUSTOM_PREFIX.length)
+              : null
+            const customField = customFieldId ? fieldsById.get(customFieldId) : undefined
+            const fieldLabel =
+              conflict.field === '__record__'
+                ? '整条记录'
+                : customField
+                  ? `自定义·${customField.name}`
+                  : (FIELD_LABELS[conflict.field] ?? conflict.field)
             return (
               <div
                 key={conflict.id}
@@ -88,9 +128,7 @@ export function ConflictDialog({
                   <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100">
                     {conflict.recordLabel || conflict.recordId}
                   </span>
-                  <Badge tone="amber">
-                    {conflict.field === '__record__' ? '整条记录' : (FIELD_LABELS[conflict.field] ?? conflict.field)}
-                  </Badge>
+                  <Badge tone="amber">{fieldLabel}</Badge>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <button
@@ -108,7 +146,7 @@ export function ConflictDialog({
                       {choice === 'mine' && <Badge tone="blue">已选择</Badge>}
                     </div>
                     <p className="mt-1.5 max-h-24 overflow-auto break-words whitespace-pre-wrap text-xs text-slate-600 dark:text-slate-300">
-                      {displayValue(conflict.field, conflict.mine)}
+                      {displayValue(conflict.field, conflict.mine, customField, peopleById)}
                     </p>
                   </button>
                   <button
@@ -126,7 +164,7 @@ export function ConflictDialog({
                       {choice === 'ai' && <Badge tone="blue">已选择</Badge>}
                     </div>
                     <p className="mt-1.5 max-h-24 overflow-auto break-words whitespace-pre-wrap text-xs text-slate-600 dark:text-slate-300">
-                      {displayValue(conflict.field, conflict.ai)}
+                      {displayValue(conflict.field, conflict.ai, customField, peopleById)}
                     </p>
                   </button>
                 </div>

@@ -17,6 +17,8 @@ import { PersonSelect } from '@/components/PersonSelect'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
 import { PersonCellEditor } from '@/components/grid/editors'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -29,6 +31,8 @@ export default function IssuesPage() {
   const people = usePersonDirectory()
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'issues', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | IssueStatus>('all')
@@ -47,12 +51,16 @@ export default function IssuesPage() {
     return issues.filter((issue) => {
       if (statusFilter !== 'all' && issue.status !== statusFilter) return false
       if (!keyword) return true
-      return `${issue.description} ${issue.solution}`.toLowerCase().includes(keyword)
+      return (
+        `${issue.description} ${issue.solution}`.toLowerCase().includes(keyword) ||
+        cf.matchesSearch(issue, keyword)
+      )
     })
-  }, [issues, search, statusFilter])
+  }, [issues, search, statusFilter, cf])
 
   const openEdit = (issue: Issue) => {
     setEditing(issue)
+    cfForm.start(issue)
     setForm({
       description: issue.description,
       ownerId: issue.ownerId,
@@ -68,8 +76,17 @@ export default function IssuesPage() {
       toast.error('请填写问题描述')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
-      await updateRecord('issues', editing.id, { ...form, description: form.description.trim() })
+      await updateRecord('issues', editing.id, {
+        ...form,
+        description: form.description.trim(),
+        customValues: cfForm.build(editing),
+      })
       toast.success('问题已更新')
       setEditing(null)
     } catch (error) {
@@ -179,6 +196,8 @@ export default function IssuesPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="问题管理"
         createDefaults={() => ({
           description: '',
           ownerId: null,
@@ -264,6 +283,7 @@ export default function IssuesPage() {
               onChange={(event) => setForm({ ...form, solution: event.target.value })}
             />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

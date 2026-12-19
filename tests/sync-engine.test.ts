@@ -213,7 +213,7 @@ describe('同步引擎（批量往返优化）', () => {
     dav.calls = { ...ZERO_CALLS }
 
     const second = await syncVault(dav, key, META)
-    expect(second.summary.skippedCollections).toBe(20)
+    expect(second.summary.skippedCollections).toBe(21)
     expect(second.summary.uploadedRecords).toBe(0)
     expect(second.summary.downloadedRecords).toBe(0)
     // 稳态：只有一次批量目录探测，不再逐个集合下载
@@ -256,7 +256,7 @@ describe('同步引擎（批量往返优化）', () => {
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.getFiles).toBe(0)
     expect(dav.calls.putFiles).toBe(1)
-    expect(third.summary.skippedCollections).toBe(19)
+    expect(third.summary.skippedCollections).toBe(20)
 
     // 上传后返回的 ETag 应与云端最新版本一致（用于下次跳过下载）
     expect(third.etags.projects).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/projects.enc`))
@@ -330,7 +330,7 @@ describe('同步引擎（批量往返优化）', () => {
     })
     dav.calls = { ...ZERO_CALLS }
     const steady = await syncVault(dav, key, META)
-    expect(steady.summary.skippedCollections).toBe(20)
+    expect(steady.summary.skippedCollections).toBe(21)
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.getFiles).toBe(0)
     expect(dav.calls.putFiles).toBe(0)
@@ -397,7 +397,7 @@ describe('同步引擎（批量往返优化）', () => {
     await tableOf('projects').update('p1', { name: '快路径更名', updatedAt })
     const fast = await syncVault(dav, key, META)
     expect(fast.summary.uploadedRecords).toBe(1)
-    expect(fast.summary.skippedCollections).toBe(19)
+    expect(fast.summary.skippedCollections).toBe(20)
     expect(dav.calls.probeAndConditionalPut).toBe(1)
     expect(dav.calls.probeDirs).toBe(0)
     expect(dav.calls.getFiles).toBe(0)
@@ -420,7 +420,7 @@ describe('同步引擎（批量往返优化）', () => {
     })
     dav.calls = { ...ZERO_CALLS }
     const steady = await syncVault(dav, key, META)
-    expect(steady.summary.skippedCollections).toBe(20)
+    expect(steady.summary.skippedCollections).toBe(21)
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.probeAndConditionalPut).toBe(0)
   })

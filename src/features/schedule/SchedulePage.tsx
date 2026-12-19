@@ -33,6 +33,8 @@ import MindMap, {
 import { GanttChart } from '@/components/GanttChart'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import { PersonCellEditor } from '@/components/grid/editors'
 import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
@@ -103,6 +105,8 @@ export default function SchedulePage() {
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
 
   const [planType, setPlanType] = useState<PlanType>('milestone')
+  const cf = useCustomFields({ family: `schedule:${planType}`, projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
   const [view, setView] = useState<ScheduleView>('gantt')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleItem | null>(null)
@@ -255,12 +259,14 @@ export default function SchedulePage() {
 
   const openCreate = (parentId: string | null = null) => {
     setEditing(null)
+    cfForm.start(undefined)
     setForm({ ...emptyForm(), parentId, order: nextOrder(parentId) })
     setModalOpen(true)
   }
 
   const openEdit = (item: ScheduleItem) => {
     setEditing(item)
+    cfForm.start(item)
     setForm({
       name: item.name,
       startDate: item.startDate || todayISO(),
@@ -297,12 +303,24 @@ export default function SchedulePage() {
       dependencies: form.dependencies,
       order: form.order,
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
       if (editing) {
-        await updateRecord('scheduleItems', editing.id, payload)
+        await updateRecord('scheduleItems', editing.id, {
+          ...payload,
+          customValues: cfForm.build(editing),
+        })
         toast.success('任务已更新')
       } else {
-        await createRecord('scheduleItems', { ...payload, projectId })
+        await createRecord('scheduleItems', {
+          ...payload,
+          projectId,
+          customValues: cfForm.build(),
+        })
         toast.success('任务已添加')
       }
       setModalOpen(false)
@@ -672,6 +690,8 @@ export default function SchedulePage() {
           rows={flatItems}
           getRowId={(item) => item.id}
           columns={columns}
+          customColumns={cf.binding}
+          exportName={`进度管理-${optionLabel(PLAN_TYPE_OPTIONS, planType)}`}
           rowMeta={(item) => ({ indent: depthMap.get(item.id) ?? 0 })}
           enableSorting={false}
           createDefaults={() => ({
@@ -871,6 +891,7 @@ export default function SchedulePage() {
               </select>
             )}
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

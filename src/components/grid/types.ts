@@ -1,4 +1,5 @@
 import type { MutableRefObject, ReactNode } from 'react'
+import type { CustomColumnsBinding } from './useCustomFields'
 
 export interface GridSelectOption {
   value: string
@@ -58,6 +59,8 @@ export interface SpreadsheetColumn<T> {
   cellClassName?: string
   /** 解析后先做默认校验（必填等），可覆盖 */
   parseFallback?: boolean
+  /** 清空单元格时写入的值（默认按 type 推断） */
+  emptyValue?: unknown
 }
 
 export interface GridRowMeta {
@@ -122,4 +125,8 @@ export interface SpreadsheetGridProps<T extends Record<string, any>> {
   enableSorting?: boolean
   /** 滚动区最大高度类名 */
   maxHeightClass?: string
+  /** 自定义列绑定：传入后启用添加/编辑/共享/系统列与自定义筛选 */
+  customColumns?: CustomColumnsBinding
+  /** 导出 .xlsx 时使用的文件名（不含日期与扩展名） */
+  exportName?: string
 }

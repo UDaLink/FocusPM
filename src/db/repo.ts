@@ -21,6 +21,7 @@ import type {
   ScopeNode,
   Stakeholder,
   SyncConfig,
+  TableField,
   TablePreference,
   TeamMember,
   Template,
@@ -57,6 +58,7 @@ export interface CollectionMap {
   manualEvents: ManualEvent
   aiConversations: AIConversation
   operationLogs: OperationLog
+  tableFields: TableField
   tablePreferences: TablePreference
 }
 
@@ -79,6 +81,7 @@ export const PROJECT_COLLECTIONS = [
   'deliverables',
   'projectResources',
   'retrospectives',
+  'tableFields',
 ] as const satisfies readonly CollectionName[]
 
 export async function createRecord<K extends CollectionName>(
@@ -270,6 +273,7 @@ export async function deleteProjectCascade(projectId: string): Promise<void> {
       db.deliverables,
       db.projectResources,
       db.retrospectives,
+      db.tableFields,
     ],
     async () => {
       const project = await db.projects.get(projectId)

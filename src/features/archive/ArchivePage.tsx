@@ -23,6 +23,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, useProjects } from '@/db/hooks'
 import { db } from '@/db/db'
@@ -44,6 +46,7 @@ interface ArchiveRow {
   note: string
   fileSize: number
   updatedAt: number
+  customValues?: Record<string, unknown>
   item?: ArchiveItem
 }
 
@@ -52,6 +55,8 @@ export default function ArchivePage() {
   const resources = useLiveRecords('projectResources')
   const projects = useProjects()
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'archiveItems' })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState('all')
@@ -92,6 +97,7 @@ export default function ArchivePage() {
         note: item.note,
         fileSize: item.fileSize,
         updatedAt: item.updatedAt,
+        customValues: item.customValues,
         item,
       })
     }
@@ -121,11 +127,12 @@ export default function ArchivePage() {
       if (typeFilter !== 'all' && row.docType !== typeFilter) return false
       if (tagFilter !== 'all' && !row.tags.includes(tagFilter)) return false
       if (!keyword) return true
-      return `${row.name} ${row.note} ${row.tags.join(' ')} ${row.link}`
-        .toLowerCase()
-        .includes(keyword)
+      return (
+        `${row.name} ${row.note} ${row.tags.join(' ')} ${row.link}`.toLowerCase().includes(keyword) ||
+        cf.matchesSearch(row, keyword)
+      )
     })
-  }, [rows, search, projectFilter, typeFilter, tagFilter])
+  }, [rows, search, projectFilter, typeFilter, tagFilter, cf])
 
   const handleUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return
@@ -172,6 +179,11 @@ export default function ArchivePage() {
       toast.error('请填写资料名称')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     const payload = {
       name: form.name.trim(),
       link: form.link.trim(),
@@ -181,6 +193,7 @@ export default function ArchivePage() {
         .split(/[,，]/)
         .map((tag) => tag.trim())
         .filter(Boolean),
+      customValues: cfForm.build(editing),
     }
     try {
       await updateRecord('archiveItems', editing.id, payload)
@@ -193,6 +206,7 @@ export default function ArchivePage() {
 
   const openEdit = (item: ArchiveItem) => {
     setEditing(item)
+    cfForm.start(item)
     setForm({
       name: item.name,
       link: item.link,
@@ -499,6 +513,8 @@ export default function ArchivePage() {
         rows={filtered}
         getRowId={(row) => row.key}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="资料中心-归档库"
         rowMeta={(row) => ({ readOnly: row.source === 'resource', canDelete: row.source === 'archive' })}
         createDefaults={() => ({
           source: 'archive',
@@ -594,6 +610,7 @@ export default function ArchivePage() {
           <Field label="备注">
             <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

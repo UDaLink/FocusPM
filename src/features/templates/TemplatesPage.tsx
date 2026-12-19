@@ -14,6 +14,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -24,6 +26,8 @@ import type { Template, TemplateCategory } from '@/types/models'
 export default function TemplatesPage() {
   const templates = useLiveRecords('templates')
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'templates' })
+  const cfForm = useCustomFieldForm(cf.fields)
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<'all' | TemplateCategory>('all')
   const [editing, setEditing] = useState<Template | null>(null)
@@ -36,13 +40,17 @@ export default function TemplatesPage() {
       .filter((template) => {
         if (categoryFilter !== 'all' && template.category !== categoryFilter) return false
         if (!keyword) return true
-        return `${template.name} ${template.content}`.toLowerCase().includes(keyword)
+        return (
+          `${template.name} ${template.content}`.toLowerCase().includes(keyword) ||
+          cf.matchesSearch(template, keyword)
+        )
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [templates, search, categoryFilter])
+  }, [templates, search, categoryFilter, cf])
 
   const openEdit = (template: Template) => {
     setEditing(template)
+    cfForm.start(template)
     setForm({ name: template.name, category: template.category, content: template.content })
   }
 
@@ -52,7 +60,16 @@ export default function TemplatesPage() {
       toast.error('请填写模板名称')
       return
     }
-    await updateRecord('templates', editing.id, { ...form, name: form.name.trim() })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord('templates', editing.id, {
+      ...form,
+      name: form.name.trim(),
+      customValues: cfForm.build(editing),
+    })
     toast.success('模板已更新')
     setEditing(null)
   }
@@ -149,6 +166,8 @@ export default function TemplatesPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="模板库"
         createDefaults={() => ({ name: '', category: 'meeting', content: '' })}
         normalizeCreate={(draft) => ({ ...draft, name: draft.name.trim(), content: draft.content ?? '' })}
         {...collectionGridProps('templates')}
@@ -200,6 +219,7 @@ export default function TemplatesPage() {
               className="font-mono text-xs"
             />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

@@ -1,10 +1,16 @@
-import type { Project } from '@/types/models'
+import type { Project, TableField } from '@/types/models'
+import {
+  CUSTOM_FIELD_TYPE_LABEL,
+  TABLE_FAMILIES,
+  isProjectScopedFamily,
+} from '@/components/grid/customFieldModel'
 
 export interface AIContextInfo {
   today: string
   projects: Pick<Project, 'id' | 'name' | 'status' | 'startDate' | 'endDate'>[]
   currentProjectId?: string | null
   currentPage?: string
+  tableFields: TableField[]
 }
 
 export const ENTITY_FIELDS_GUIDE = `
@@ -28,6 +34,47 @@ export const ENTITY_FIELDS_GUIDE = `
 16. personalTodos 个人待办：title、done 布尔、dueDate、priority: high|medium|low、note。
 17. manualEvents 手动日程：title、date（YYYY-MM-DD）、startTime（HH:mm）、endTime、note。
 `
+
+function buildCustomFieldsGuide(context: AIContextInfo): string {
+  const live = context.tableFields.filter((field) => !field.deleted)
+  if (live.length === 0) return '当前没有任何自定义列；不要写入 customValues。'
+  const projectNames = new Map(context.projects.map((project) => [project.id, project.name]))
+  const grouped = new Map<string, TableField[]>()
+  for (const field of live) {
+    const list = grouped.get(field.tableFamily) ?? []
+    list.push(field)
+    grouped.set(field.tableFamily, list)
+  }
+  const blocks: string[] = []
+  for (const [family, fields] of grouped) {
+    const meta = TABLE_FAMILIES[family]
+    const label = meta?.label ?? family
+    const projectScoped = meta ? isProjectScopedFamily(family) : true
+    blocks.push(`【${label}】`)
+    const sorted = [...fields].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    for (const field of sorted) {
+      const parts = [
+        `列 id: ${field.id}`,
+        `列名: ${field.name}`,
+        `类型: ${CUSTOM_FIELD_TYPE_LABEL[field.type] ?? field.type}`,
+      ]
+      if (projectScoped) {
+        if (field.projectId) parts.push(`仅项目「${projectNames.get(field.projectId) ?? field.projectId}」`)
+        else if (field.isSystem) parts.push('全站系统列（所有项目可用）')
+        else if (field.shared) parts.push('全站共享列（所有项目可用）')
+      } else if (field.isSystem) {
+        parts.push('全站系统列')
+      }
+      if (field.required) parts.push('必填')
+      if (field.options?.length) parts.push(`选项: ${field.options.join(' / ')}`)
+      if (field.defaultValue !== undefined && field.defaultValue !== null && field.defaultValue !== '') {
+        parts.push(`默认值: ${JSON.stringify(field.defaultValue)}`)
+      }
+      blocks.push(`- ${parts.join('｜')}`)
+    }
+  }
+  return blocks.join('\n')
+}
 
 export function buildSystemPrompt(context: AIContextInfo): string {
   const projectLines = context.projects.length
@@ -59,6 +106,9 @@ ${projectLines}
 7. 录入团队成员必须使用 resources 资源中心的资源档案 id；录入相关方必须使用 customers 客户中心的客户档案 id；负责人、会议参会人、行动项负责人可从 resources 或 customers 中选择。
 8. 用户要求汇总系统信息时：按模块查询后，用清晰的 Markdown（可加列表/表格）归纳重点、风险与待办，给出日期与状态。
 9. 始终使用简体中文回答，简洁、直接、有重点。
+10. 自定义列：记录可带 customValues 对象，形如 {"<列id>": 值}。create_record / update_record 写入自定义列时必须放在 customValues 中，键优先使用下方“自定义列清单”里的列 id（唯一列名也可）；数字传 number，日期传 YYYY-MM-DD，单选传选项文本，多选传字符串数组，勾选传 true/false，人员列传资源/客户档案 id 或唯一姓名；传 null / "" / [] 可清空（必填列不可清空）。update_record 只传要改的列，系统会自动与原有 customValues 合并。自定义列与普通字段同样进入待确认变更集，支持字段级冲突与撤销。不得写入清单中没有的列。
 
-${ENTITY_FIELDS_GUIDE}`
+${ENTITY_FIELDS_GUIDE}
+自定义列清单（按表格类型；写入 customValues 时使用列 id）：
+${buildCustomFieldsGuide(context)}`
 }

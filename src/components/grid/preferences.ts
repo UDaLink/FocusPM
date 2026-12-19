@@ -6,6 +6,7 @@ export interface TableLayoutPayload {
   sizing: Record<string, number>
   visibility: Record<string, boolean>
   sorting: TablePreference['sorting']
+  columnOrder?: string[]
 }
 
 /** 保存表格布局（列宽 / 显隐 / 排序）：写入可同步集合，随现有加密云同步跨设备一致 */

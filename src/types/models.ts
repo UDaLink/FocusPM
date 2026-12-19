@@ -20,6 +20,8 @@ export interface SyncRecord {
   createdAt: number
   updatedAt: number
   deleted?: boolean
+  /** 自定义列的值：列 ID -> 值；由表格列定义驱动，随行记录一起同步 */
+  customValues?: Record<string, unknown>
 }
 
 export interface Project extends SyncRecord {
@@ -317,6 +319,40 @@ export interface TablePreference extends SyncRecord {
   sizing: Record<string, number>
   visibility: Record<string, boolean>
   sorting: TableSortRule[]
+  /** 列顺序（仅包含可重排列的列 ID）；未出现的列按默认顺序接在后面 */
+  columnOrder?: string[]
+}
+
+export type CustomFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'date'
+  | 'select'
+  | 'multiSelect'
+  | 'boolean'
+  | 'personResource'
+  | 'personCustomer'
+  | 'personAny'
+
+/**
+ * 表格自定义列定义。
+ * - projectId 为 null 且 shared 为 true：全站共享列（或全局表格的自定义列）
+ * - projectId 有值且 shared 为 false：项目私有列
+ * - isSystem 为 true：全站系统列，排在系统列区域并拥有与系统列同级的通用能力
+ */
+export interface TableField extends SyncRecord {
+  tableFamily: string
+  projectId: string | null
+  shared: boolean
+  isSystem: boolean
+  name: string
+  type: CustomFieldType
+  options: string[]
+  required: boolean
+  defaultValue?: unknown
+  order: number
+  width?: number
 }
 
 /* ----------------------------- 可同步集合定义 ----------------------------- */
@@ -341,6 +377,7 @@ export const SYNC_COLLECTIONS = [
   'manualEvents',
   'aiConversations',
   'operationLogs',
+  'tableFields',
   'tablePreferences',
 ] as const
 
@@ -366,6 +403,7 @@ export const COLLECTION_LABELS: Record<SyncCollection, string> = {
   manualEvents: '手动日程',
   aiConversations: 'AI 对话',
   operationLogs: '操作日志',
+  tableFields: '表格列定义',
   tablePreferences: '表格布局',
 }
 
@@ -390,5 +428,6 @@ export const COLLECTION_ENTITY_LABELS: Record<SyncCollection, string> = {
   manualEvents: '手动日程',
   aiConversations: 'AI 对话',
   operationLogs: '操作日志',
+  tableFields: '表格列定义',
   tablePreferences: '表格布局',
 }

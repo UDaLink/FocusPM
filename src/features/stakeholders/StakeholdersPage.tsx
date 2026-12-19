@@ -16,6 +16,8 @@ import { PersonSelect } from '@/components/PersonSelect'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
 import { PersonCellEditor } from '@/components/grid/editors'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -28,6 +30,8 @@ export default function StakeholdersPage() {
   const customers = useLiveRecords('customers')
   const personMap = useMemo(() => new Map(customers.map((person) => [person.id, person])), [customers])
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'stakeholders', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Stakeholder | null>(null)
@@ -44,14 +48,17 @@ export default function StakeholdersPage() {
     if (!keyword) return stakeholders
     return stakeholders.filter((item) => {
       const person = personMap.get(item.personId)
-      return `${person?.name ?? ''} ${person?.organization ?? ''} ${item.matters} ${item.notes}`
-        .toLowerCase()
-        .includes(keyword)
+      return (
+        `${person?.name ?? ''} ${person?.organization ?? ''} ${item.matters} ${item.notes}`
+          .toLowerCase()
+          .includes(keyword) || cf.matchesSearch(item, keyword)
+      )
     })
-  }, [stakeholders, personMap, search])
+  }, [stakeholders, personMap, search, cf])
 
   const openEdit = (item: Stakeholder) => {
     setEditing(item)
+    cfForm.start(item)
     setForm({ personId: item.personId, identity: item.identity, matters: item.matters, notes: item.notes })
   }
 
@@ -61,7 +68,16 @@ export default function StakeholdersPage() {
       toast.error('请选择或新建客户档案')
       return
     }
-    await updateRecord('stakeholders', editing.id, { ...form, personId: form.personId })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord('stakeholders', editing.id, {
+      ...form,
+      personId: form.personId,
+      customValues: cfForm.build(editing),
+    })
     toast.success('相关方已更新')
     setEditing(null)
   }
@@ -158,6 +174,8 @@ export default function StakeholdersPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="相关方管理"
         createDefaults={() => ({ personId: '', identity: 'client', matters: '', notes: '' })}
         normalizeCreate={(draft) => ({
           personId: draft.personId,
@@ -217,6 +235,7 @@ export default function StakeholdersPage() {
           <Field label="核心诉求 / 沟通注意事项">
             <Textarea rows={3} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

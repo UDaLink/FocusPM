@@ -14,6 +14,7 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type ColumnOrderState,
   type ColumnSizingState,
   type SortingState,
   type VisibilityState,
@@ -25,6 +26,11 @@ import {
   ArrowUp,
   ArrowUpDown,
   Check,
+  ChevronDown,
+  ChevronUp,
+  FileSpreadsheet,
+  Filter,
+  Pencil,
   Plus,
   Redo2,
   RotateCcw,
@@ -32,11 +38,23 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { Button, ConfirmDialog } from '@/components/ui'
+import { Badge, Button, ConfirmDialog } from '@/components/ui'
 import { useLiveRecords } from '@/db/hooks'
 import { cn } from '@/lib/utils'
 import { pushGridUndo, redoGridAction, undoGridAction, useGridUndoVersion, getGridUndoState } from './undo'
 import { saveTableLayout, type TableLayoutPayload } from './preferences'
+import { buildCustomColumns } from './customFieldColumns'
+import { CustomFieldDialog, CustomFieldFilterPanel } from './CustomFieldControls'
+import {
+  customColumnId,
+  fieldGroup,
+  matchesCustomFilters,
+  withCustomDefaults,
+  type CustomFieldFilterMap,
+  type PersonLite,
+} from './customFieldModel'
+import { buildExportFileName, exportTableToXlsx } from './tableExport'
+import type { TableField } from '@/types/models'
 import type {
   CellEditorContext,
   GridRowMeta,
@@ -226,26 +244,60 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
   enableRowSelect,
   enableSorting = true,
   maxHeightClass = 'max-h-[calc(100vh-270px)] min-h-[160px]',
+  customColumns,
+  exportName,
 }: SpreadsheetGridProps<T>) {
   const isMobile = useIsMobile()
   const rowSelectionEnabled = enableRowSelect ?? Boolean(onDeleteRows)
-  const specMap = useMemo(() => new Map(columns.map((col) => [col.id, col])), [columns])
+  const allColumns = useMemo(() => {
+    if (!customColumns) return columns
+    const custom = buildCustomColumns<T>(customColumns.fields, customColumns.people)
+    const actionIndex = columns.findIndex((col) => col.id === 'actions')
+    if (actionIndex < 0) return [...columns, ...custom]
+    return [...columns.slice(0, actionIndex), ...custom, ...columns.slice(actionIndex)]
+  }, [columns, customColumns])
+  const specMap = useMemo(() => new Map(allColumns.map((col) => [col.id, col])), [allColumns])
+  const customFieldMap = useMemo(
+    () => new Map((customColumns?.fields ?? []).map((field) => [customColumnId(field.id), field])),
+    [customColumns?.fields],
+  )
+  const EMPTY_PEOPLE: PersonLite[] = useMemo(() => [], [])
+  const customPeople = customColumns?.people ?? EMPTY_PEOPLE
+  const customPeopleById = useMemo(
+    () => new Map(customPeople.map((person) => [person.id, person])),
+    [customPeople],
+  )
+  const applyDraftCustomDefaults = useCallback(
+    (data: T): T =>
+      customColumns ? withCustomDefaults(data, customColumns.fields, customColumns.people) : data,
+    [customColumns],
+  )
+  const attachCustomValues = useCallback(
+    (payload: Record<string, unknown>, data: T): Record<string, unknown> => {
+      if (!customColumns) return payload
+      const values = (data as { customValues?: Record<string, unknown> }).customValues
+      return { ...payload, customValues: values ? { ...values } : {} }
+    },
+    [customColumns],
+  )
 
   /* ------------------------------ 布局偏好 ------------------------------ */
   const prefs = useLiveRecords('tablePreferences')
   const stored = prefs.find((item) => item.id === tableId)
   const defaultVisibility = useMemo<VisibilityState>(() => {
     const result: VisibilityState = {}
-    for (const col of columns) result[col.id] = !col.defaultHidden
+    for (const col of allColumns) result[col.id] = !col.defaultHidden
     return result
-  }, [columns])
+  }, [allColumns])
 
   const [columnSizing, setColumnSizingState] = useState<ColumnSizingState>({})
   const [columnVisibility, setColumnVisibilityState] = useState<VisibilityState>(defaultVisibility)
   const [sorting, setSortingState] = useState<SortingState>([])
+  const [columnOrder, setColumnOrderState] = useState<ColumnOrderState>([])
   const sizingRef = useRef(columnSizing)
   const visibilityRef = useRef(columnVisibility)
   const sortingRef = useRef(sorting)
+  const columnOrderRef = useRef(columnOrder)
 
   const setColumnSizing = useCallback((value: ColumnSizingState | ((prev: ColumnSizingState) => ColumnSizingState)) => {
     const next = typeof value === 'function' ? value(sizingRef.current) : value
@@ -260,6 +312,10 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
     sortingRef.current = value
     setSortingState(value)
   }, [])
+  const setColumnOrder = useCallback((value: ColumnOrderState) => {
+    columnOrderRef.current = value
+    setColumnOrderState(value)
+  }, [])
 
   const lastHydratedRef = useRef('')
   useEffect(() => {
@@ -269,7 +325,8 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
     setColumnSizing(stored?.sizing ? { ...stored.sizing } : {})
     setColumnVisibility({ ...defaultVisibility, ...(stored?.visibility ?? {}) })
     setSorting(Array.isArray(stored?.sorting) ? [...stored.sorting] : [])
-  }, [tableId, stored, defaultVisibility, setColumnSizing, setColumnVisibility, setSorting])
+    setColumnOrder(Array.isArray(stored?.columnOrder) ? [...stored.columnOrder] : [])
+  }, [tableId, stored, defaultVisibility, setColumnSizing, setColumnVisibility, setSorting, setColumnOrder])
 
   const persistLayout = useCallback(
     (patch: Partial<TableLayoutPayload>) => {
@@ -277,6 +334,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         sizing: patch.sizing ?? sizingRef.current,
         visibility: patch.visibility ?? visibilityRef.current,
         sorting: patch.sorting ?? sortingRef.current,
+        columnOrder: patch.columnOrder ?? columnOrderRef.current,
       }
       void saveTableLayout(tableId, payload).catch((error) => {
         console.error('保存表格布局失败', error)
@@ -289,15 +347,25 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
   const [drafts, setDrafts] = useState<Draft<T>[]>([])
   const draftSeqRef = useRef(0)
 
+  const [customFilters, setCustomFilters] = useState<CustomFieldFilterMap>({})
+  const filteredRows = useMemo(
+    () =>
+      customColumns && customColumns.fields.length > 0
+        ? rows.filter((row) =>
+            matchesCustomFilters(row, customColumns.fields, customFilters, customPeopleById),
+          )
+        : rows,
+    [rows, customColumns, customFilters, customPeopleById],
+  )
   const existingWrappers = useMemo<Wrapper<T>[]>(
     () =>
-      rows.map((row) => ({
+      filteredRows.map((row) => ({
         key: getRowId(row),
         data: row,
         draft: false,
         meta: rowMeta ? rowMeta(row) : {},
       })),
-    [rows, getRowId, rowMeta],
+    [filteredRows, getRowId, rowMeta],
   )
   const draftWrappers = useMemo<Wrapper<T>[]>(
     () =>
@@ -322,7 +390,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         accessorFn: () => '',
       })
     }
-    for (const col of columns) {
+    for (const col of allColumns) {
       defs.push({
         id: col.id,
         header: col.header,
@@ -334,12 +402,12 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
       })
     }
     return defs
-  }, [columns, rowSelectionEnabled, enableSorting])
+  }, [allColumns, rowSelectionEnabled, enableSorting])
 
   const table = useReactTable({
     data: existingWrappers,
     columns: columnDefs,
-    state: { columnSizing, columnVisibility, sorting },
+    state: { columnSizing, columnVisibility, sorting, columnOrder },
     columnResizeMode: 'onChange',
     enableSorting,
     getCoreRowModel: getCoreRowModel(),
@@ -602,7 +670,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
   const validateDraftAll = useCallback(
     (data: T): Record<string, string> => {
       const errors: Record<string, string> = {}
-      for (const col of columns) {
+      for (const col of allColumns) {
         if (col.id === 'actions' || col.readOnly === true) continue
         if (typeof col.readOnly === 'function' && col.readOnly(data) && !col.required) continue
         const value = getCellValue(col, data)
@@ -617,7 +685,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
       }
       return errors
     },
-    [columns, validateRow],
+    [allColumns, validateRow],
   )
 
   const commitEditing = useCallback(
@@ -665,17 +733,18 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         setEditError(null)
         setCellErrors((prev) => {
           const next = { ...prev }
-          for (const col of columns) delete next[cellErrorKey(wrapper.key, col.id)]
+          for (const col of allColumns) delete next[cellErrorKey(wrapper.key, col.id)]
           return next
         })
         try {
-          const payload = normalizeCreate
+          const rawPayload = normalizeCreate
             ? normalizeCreate(nextData)
             : (() => {
                 const copy = { ...nextData } as Record<string, unknown>
                 delete copy.id
                 return copy
               })()
+          const payload = attachCustomValues(rawPayload, nextData)
           const result = await onApplyBatch([], [payload])
           const created = result?.created ?? []
           if (created.length > 0 && onDeleteIds && onRestoreRows) {
@@ -736,8 +805,9 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
       updateEditValue,
       validateDraftAll,
       setEditing,
-      columns,
+      allColumns,
       normalizeCreate,
+      attachCustomValues,
       onApplyBatch,
       onDeleteIds,
       onRestoreRows,
@@ -845,7 +915,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         } else {
           needsCreate = true
           const key = `__draft__${Date.now()}-${(draftSeqRef.current += 1)}`
-          wrapper = { key, data: { ...createDefaults!() } as T, draft: true, meta: {} }
+          wrapper = { key, data: applyDraftCustomDefaults({ ...createDefaults!() } as T), draft: true, meta: {} }
           newDrafts.push({ key, data: wrapper.data })
           isNew = true
         }
@@ -899,15 +969,14 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
               }
             }
           }
-          newCreates.push(
-            normalizeCreate
-              ? normalizeCreate(nextData)
-              : (() => {
-                  const copy = { ...nextData } as Record<string, unknown>
-                  delete copy.id
-                  return copy
-                })(),
-          )
+          const rawCreate = normalizeCreate
+            ? normalizeCreate(nextData)
+            : (() => {
+                const copy = { ...nextData } as Record<string, unknown>
+                delete copy.id
+                return copy
+              })()
+          newCreates.push(attachCustomValues(rawCreate, nextData))
         } else {
           if (validateRow) {
             const rowErrors = validateRow(nextData, wrapper.data)
@@ -965,7 +1034,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         toast.error(error instanceof Error ? error.message : '粘贴保存失败')
       }
     },
-    [getRange, validateDraftAll, createDefaults, normalizeCreate, validateRow, onApplyBatch, onDeleteIds, onRestoreRows, tableId],
+    [getRange, validateDraftAll, createDefaults, applyDraftCustomDefaults, normalizeCreate, attachCustomValues, validateRow, onApplyBatch, onDeleteIds, onRestoreRows, tableId],
   )
 
   const clearSelectionCells = useCallback(async () => {
@@ -984,11 +1053,14 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         const spec = colsNow[c]?.spec
         if (!spec || isColReadOnly(spec, wrapper.data) || spec.id === 'actions') continue
         let empty: unknown = ''
-        if (spec.type === 'tags') empty = []
-        if (spec.type === 'personMulti') empty = []
-        if (spec.type === 'person') empty = ''
-        if (spec.type === 'boolean') empty = false
-        if (spec.type === 'number') empty = null
+        if (spec.emptyValue !== undefined) empty = spec.emptyValue
+        else {
+          if (spec.type === 'tags') empty = []
+          if (spec.type === 'personMulti') empty = []
+          if (spec.type === 'person') empty = ''
+          if (spec.type === 'boolean') empty = false
+          if (spec.type === 'number') empty = null
+        }
         const message = validateCell(spec, empty, wrapper.data)
         if (message) {
           errors[cellErrorKey(wrapper.key, spec.id)] = message
@@ -1022,6 +1094,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
 
   /* ------------------------------ 键盘导航 ------------------------------ */
   const onRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== rootRef.current) return
     if (editingRef.current) return
     const sel = selectionRef.current
     if (!sel) return
@@ -1137,7 +1210,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
   const addDraft = useCallback(() => {
     if (!createDefaults) return
     const key = `__draft__${Date.now()}-${(draftSeqRef.current += 1)}`
-    const data = { ...createDefaults() } as T
+    const data = applyDraftCustomDefaults({ ...createDefaults() } as T)
     setDrafts((prev) => [...prev, { key, data }])
     // 下一帧聚焦到新行的第一个可编辑列
     window.setTimeout(() => {
@@ -1158,7 +1231,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         }
       }
     }, 30)
-  }, [createDefaults, ensureCellVisible, startEdit])
+  }, [createDefaults, applyDraftCustomDefaults, ensureCellVisible, startEdit])
 
   useEffect(() => {
     if (!gridRef) return
@@ -1209,7 +1282,13 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
 
   /* ------------------------------ 列设置菜单 ------------------------------ */
   const [columnsOpen, setColumnsOpen] = useState(false)
+  const [columnsPos, setColumnsPos] = useState<{ top: number; left: number; width: number } | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [filtersPos, setFiltersPos] = useState<{ top: number; left: number; width: number } | null>(null)
+  const [fieldDialog, setFieldDialog] = useState<{ field: TableField | null } | null>(null)
+  const [exporting, setExporting] = useState(false)
   const columnsMenuRef = useRef<HTMLDivElement>(null)
+  const filtersMenuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!columnsOpen) return
     const onPointerDown = (event: PointerEvent) => {
@@ -1219,6 +1298,35 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [columnsOpen])
+  useEffect(() => {
+    if (!filtersOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (filtersMenuRef.current?.contains(event.target as Node)) return
+      setFiltersOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [filtersOpen])
+  useEffect(() => {
+    if (!filtersOpen && !columnsOpen) return
+    const close = () => {
+      setFiltersOpen(false)
+      setColumnsOpen(false)
+    }
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close)
+    return () => {
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close)
+    }
+  }, [filtersOpen, columnsOpen])
+
+  const positionPopover = (rect: DOMRect) => {
+    const width = Math.min(320, window.innerWidth - 16)
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 380)))
+    return { top, left, width }
+  }
 
   const toggleColumnVisible = (colId: string) => {
     const next = { ...visibilityRef.current, [colId]: !(visibilityRef.current[colId] !== false) }
@@ -1229,7 +1337,8 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
     setColumnSizing({})
     setColumnVisibility({ ...defaultVisibility })
     setSorting([])
-    persistLayout({ sizing: {}, visibility: { ...defaultVisibility }, sorting: [] })
+    setColumnOrder([])
+    persistLayout({ sizing: {}, visibility: { ...defaultVisibility }, sorting: [], columnOrder: [] })
     toast.success('已恢复默认列')
   }
   const toggleSort = (colId: string) => {
@@ -1241,6 +1350,56 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
     else next = []
     setSorting(next)
     persistLayout({ sorting: next })
+  }
+
+  const reorderableColumns = useMemo(
+    () => allColumns.filter((col) => col.hideable !== false),
+    [allColumns],
+  )
+  const effectiveColumnOrder = useMemo(() => {
+    const ids = reorderableColumns.map((col) => col.id)
+    const saved = columnOrder.filter((id) => ids.includes(id))
+    return [...saved, ...ids.filter((id) => !saved.includes(id))]
+  }, [reorderableColumns, columnOrder])
+  const moveColumn = (colId: string, delta: number) => {
+    const order = [...effectiveColumnOrder]
+    const index = order.indexOf(colId)
+    const target = index + delta
+    if (index < 0 || target < 0 || target >= order.length) return
+    ;[order[index], order[target]] = [order[target], order[index]]
+    setColumnOrder(order)
+    persistLayout({ columnOrder: order })
+  }
+
+  const activeCustomFilterCount = customColumns
+    ? customColumns.fields.filter((field) => customFilters[field.id]).length
+    : 0
+
+  const handleExport = async () => {
+    if (exporting) return
+    const exportCols = visibleCols
+      .filter(({ spec }) => spec.id !== 'actions' && spec.id !== '__select')
+      .map(({ spec, size }) => ({
+        header: spec.header,
+        width: size,
+        type: spec.type,
+        getValue: (row: T) => getCellValue(spec, row),
+        format: (value: unknown, row: T) => formatCell(spec, value, row),
+      }))
+    const exportRows = orderedRows.filter((wrapper) => !wrapper.draft).map((wrapper) => wrapper.data)
+    setExporting(true)
+    try {
+      await exportTableToXlsx({
+        fileName: buildExportFileName(exportName ?? 'FocusPM-表格'),
+        columns: exportCols,
+        rows: exportRows,
+      })
+      toast.success(`已导出 ${exportRows.length} 行到 Excel`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '导出失败')
+    } finally {
+      setExporting(false)
+    }
   }
 
   /* ------------------------------ 批量删除 ------------------------------ */
@@ -1605,6 +1764,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
       tabIndex={0}
       onKeyDown={onRootKeyDown}
       onPaste={(event) => {
+        if (event.target !== rootRef.current) return
         if (editingRef.current) return
         const text = event.clipboardData?.getData('text/plain') ?? ''
         if (!text) return
@@ -1613,7 +1773,7 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
       }}
       className="outline-none"
     >
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         {/* 工具栏 */}
         <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1669,42 +1829,176 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
             >
               <Redo2 className="h-3.5 w-3.5" />
             </button>
+            {customColumns && customColumns.fields.length > 0 && (
+              <div className="relative" ref={filtersMenuRef}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    if (filtersOpen) {
+                      setFiltersOpen(false)
+                      return
+                    }
+                    setFiltersPos(positionPopover(event.currentTarget.getBoundingClientRect()))
+                    setFiltersOpen(true)
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  title="筛选自定义列"
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                  筛选
+                  {activeCustomFilterCount > 0 && (
+                    <span className="rounded-full bg-blue-600 px-1.5 text-[10px] leading-4 text-white">
+                      {activeCustomFilterCount}
+                    </span>
+                  )}
+                </button>
+                {filtersOpen && filtersPos && (
+                  <div
+                    style={{ top: filtersPos.top, left: filtersPos.left, width: filtersPos.width }}
+                    className="fixed z-50 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <CustomFieldFilterPanel
+                      fields={customColumns.fields}
+                      filters={customFilters}
+                      onChange={(fieldId, filter) =>
+                        setCustomFilters((prev) => {
+                          const next = { ...prev }
+                          if (filter) next[fieldId] = filter
+                          else delete next[fieldId]
+                          return next
+                        })
+                      }
+                      onClear={() => setCustomFilters({})}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleExport()}
+              disabled={exporting}
+              title="导出当前可见列和筛选结果为 Excel"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {exporting ? '导出中…' : '导出'}
+            </button>
             <span className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-700" />
             <div className="relative" ref={columnsMenuRef}>
               <button
                 type="button"
-                onClick={() => setColumnsOpen((open) => !open)}
+                onClick={(event) => {
+                  if (columnsOpen) {
+                    setColumnsOpen(false)
+                    return
+                  }
+                  setColumnsPos(positionPopover(event.currentTarget.getBoundingClientRect()))
+                  setColumnsOpen(true)
+                }}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 title="列设置"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 列设置
               </button>
-              {columnsOpen && (
-                <div className="absolute right-0 z-40 mt-1 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-                  <p className="px-1 pb-1.5 text-[11px] font-medium text-slate-500">显示列</p>
-                  <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                    {columns
-                      .filter((col) => col.hideable !== false)
-                      .map((col) => {
-                        const visible = columnVisibility[col.id] !== false
-                        return (
-                          <label
-                            key={col.id}
-                            className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
-                          >
+              {columnsOpen && columnsPos && (
+                <div
+                  style={{ top: columnsPos.top, left: columnsPos.left, width: columnsPos.width }}
+                  className="fixed z-50 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <p className="px-1 pb-1.5 text-[11px] font-medium text-slate-500">显示列与顺序</p>
+                  <div className="max-h-72 space-y-0.5 overflow-y-auto">
+                    {effectiveColumnOrder.map((colId, index) => {
+                      const col = specMap.get(colId)
+                      if (!col) return null
+                      const field = customFieldMap.get(colId)
+                      const group = field && customColumns ? fieldGroup(field, customColumns.family) : null
+                      const visible = columnVisibility[col.id] !== false
+                      const badgeLabel =
+                        group === 'system'
+                          ? '系统'
+                          : group === 'shared'
+                            ? '共享'
+                            : group === 'private'
+                              ? '项目'
+                              : group === 'global'
+                                ? '全局'
+                                : null
+                      const badgeTone = group === 'system' ? 'blue' : group === 'shared' ? 'amber' : 'gray'
+                      return (
+                        <div
+                          key={col.id}
+                          className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5 text-xs text-slate-700 dark:text-slate-200">
                             <input
                               type="checkbox"
                               checked={visible}
                               onChange={() => toggleColumnVisible(col.id)}
-                              className="h-3.5 w-3.5 cursor-pointer accent-blue-600"
+                              className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-blue-600"
                             />
                             <span className="truncate">{col.header}</span>
+                            {badgeLabel && (
+                              <Badge tone={badgeTone} className="shrink-0 px-1 py-0 text-[9px] leading-4">
+                                {badgeLabel}
+                              </Badge>
+                            )}
                           </label>
-                        )
-                      })}
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              aria-label={`上移 ${col.header}`}
+                              title="上移"
+                              disabled={index === 0}
+                              onClick={() => moveColumn(colId, -1)}
+                              className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-25 dark:hover:bg-slate-700"
+                            >
+                              <ChevronUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`下移 ${col.header}`}
+                              title="下移"
+                              disabled={index === effectiveColumnOrder.length - 1}
+                              onClick={() => moveColumn(colId, 1)}
+                              className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-25 dark:hover:bg-slate-700"
+                            >
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                            {field && customColumns && (
+                              <button
+                                type="button"
+                                aria-label={`编辑列 ${col.header}`}
+                                title="编辑自定义列"
+                                onClick={() => {
+                                  setColumnsOpen(false)
+                                  setFieldDialog({ field })
+                                }}
+                                className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-700"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
                   </div>
-                  <div className="mt-2 border-t border-slate-100 pt-1.5 dark:border-slate-800">
+                  <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-1.5 dark:border-slate-800">
+                    {customColumns && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setColumnsOpen(false)
+                          setFieldDialog({ field: null })
+                        }}
+                        className="inline-flex w-full cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                      >
+                        <Plus className="h-3 w-3" />
+                        添加自定义列
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={resetLayout}
@@ -1823,6 +2117,23 @@ export function SpreadsheetGrid<T extends Record<string, any>>({
         onClose={() => setConfirmDeleteOpen(false)}
         onConfirm={handleConfirmDelete}
       />
+
+      {customColumns && fieldDialog && (
+        <CustomFieldDialog
+          open
+          field={fieldDialog.field}
+          binding={customColumns}
+          reservedNames={allColumns
+            .filter(
+              (col) =>
+                col.id !== 'actions' &&
+                col.id !==
+                  (fieldDialog.field ? customColumnId(fieldDialog.field.id) : '__none__'),
+            )
+            .map((col) => col.header)}
+          onClose={() => setFieldDialog(null)}
+        />
+      )}
     </div>
   )
 }

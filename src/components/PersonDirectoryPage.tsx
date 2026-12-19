@@ -13,6 +13,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import {
@@ -66,6 +68,8 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
   const issues = useLiveRecords('issues')
   const meetings = useLiveRecords('meetings')
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: kind === 'resource' ? 'resources' : 'customers' })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<PersonProfile | null>(null)
@@ -97,16 +101,18 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
     const keyword = search.trim().toLowerCase()
     const rows = !keyword
       ? people
-      : people.filter((person) =>
-          `${person.name} ${person.organization} ${person.title} ${person.phone} ${person.email} ${person.note}`
-            .toLowerCase()
-            .includes(keyword),
+      : people.filter(
+          (person) =>
+            `${person.name} ${person.organization} ${person.title} ${person.phone} ${person.email} ${person.note}`
+              .toLowerCase()
+              .includes(keyword) || cf.matchesSearch(person, keyword),
         )
     return [...rows].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-  }, [people, search])
+  }, [people, search, cf])
 
   const openEdit = (person: PersonProfile) => {
     setEditing(person)
+    cfForm.start(person)
     setForm({
       name: person.name,
       organization: person.organization,
@@ -123,7 +129,16 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
       toast.error('请填写姓名')
       return
     }
-    await updateRecord(collection, editing.id, { ...form, name: form.name.trim() })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord(collection, editing.id, {
+      ...form,
+      name: form.name.trim(),
+      customValues: cfForm.build(editing),
+    })
     toast.success(`${copy.profileLabel}已更新（已同步到所有引用项目）`)
     setEditing(null)
   }
@@ -243,6 +258,8 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName={copy.title}
         createDefaults={() => ({ name: '', organization: '', title: '', phone: '', email: '', note: '' })}
         normalizeCreate={(draft) => ({ ...draft, name: draft.name.trim() })}
         {...collectionGridProps(collection)}
@@ -289,6 +306,7 @@ export function PersonDirectoryPage({ kind }: { kind: PersonSource }) {
           <Field label="备注">
             <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

@@ -46,7 +46,12 @@ function currentRouteContext(): { currentProjectId: string | null; currentPage: 
 }
 
 async function buildContext(): Promise<AIContextInfo> {
-  const projects = (await db.projects.toArray()).filter((p) => !p.deleted)
+  const [projectsRaw, tableFieldsRaw] = await Promise.all([
+    db.projects.toArray(),
+    db.tableFields.toArray(),
+  ])
+  const projects = projectsRaw.filter((p) => !p.deleted)
+  const tableFields = tableFieldsRaw.filter((field) => !field.deleted)
   const route = currentRouteContext()
   return {
     today: todayISO(),
@@ -59,6 +64,7 @@ async function buildContext(): Promise<AIContextInfo> {
     })),
     currentProjectId: route.currentProjectId,
     currentPage: route.currentPage,
+    tableFields,
   }
 }
 

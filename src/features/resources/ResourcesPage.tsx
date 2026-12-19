@@ -15,6 +15,8 @@ import {
 } from '@/components/ui'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -34,6 +36,8 @@ export default function ResourcesPage() {
   const resources = useLiveRecords('projectResources', projectId)
   const deliverables = useLiveRecords('deliverables', projectId)
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'projectResources', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState<'all' | ResourceType>('all')
@@ -60,12 +64,16 @@ export default function ResourcesPage() {
     return resources.filter((item) => {
       if (typeFilter !== 'all' && item.type !== typeFilter) return false
       if (!keyword) return true
-      return `${item.name} ${item.username} ${item.url} ${item.note}`.toLowerCase().includes(keyword)
+      return (
+        `${item.name} ${item.username} ${item.url} ${item.note}`.toLowerCase().includes(keyword) ||
+        cf.matchesSearch(item, keyword)
+      )
     })
-  }, [resources, search, typeFilter])
+  }, [resources, search, typeFilter, cf])
 
   const openEdit = (item: ProjectResource) => {
     setEditing(item)
+    cfForm.start(item)
     setForm({
       type: item.type,
       name: item.name,
@@ -83,7 +91,16 @@ export default function ResourcesPage() {
       toast.error('请填写资料名称')
       return
     }
-    await updateRecord('projectResources', editing.id, { ...form, name: form.name.trim() })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord('projectResources', editing.id, {
+      ...form,
+      name: form.name.trim(),
+      customValues: cfForm.build(editing),
+    })
     toast.success('项目资料已更新')
     setEditing(null)
   }
@@ -277,6 +294,8 @@ export default function ResourcesPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="项目资料"
         createDefaults={() => ({
           type: 'link',
           name: '',
@@ -363,6 +382,7 @@ export default function ResourcesPage() {
               <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
             </Field>
           </div>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

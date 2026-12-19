@@ -24,6 +24,8 @@ import MindMap, {
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps } from '@/components/grid/collection'
 import { PersonCellEditor } from '@/components/grid/editors'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { GridUndoAction, SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds } from '@/db/aggregate'
@@ -72,6 +74,8 @@ export default function ScopePage() {
   const people = usePersonDirectory()
   const deliverables = useLiveRecords('deliverables', projectId)
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'scope', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [view, setView] = useState<'mindmap' | 'table'>('mindmap')
   const mindRef = useRef<MindMapHandle>(null)
@@ -133,6 +137,7 @@ export default function ScopePage() {
 
   const openCreate = (parentId: string | null = null) => {
     setEditing(null)
+    cfForm.start(undefined)
     setForm({ ...EMPTY, parentId, order: nextOrder(parentId) })
     setModalOpen(true)
   }
@@ -193,6 +198,7 @@ export default function ScopePage() {
 
   const openEdit = (node: ScopeNode) => {
     setEditing(node)
+    cfForm.start(node)
     setForm({
       name: node.name,
       description: node.description,
@@ -211,13 +217,25 @@ export default function ScopePage() {
       toast.error('请填写范围项名称')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
       const payload = { ...form, name: form.name.trim() }
       if (editing) {
-        await updateRecord('scopeNodes', editing.id, payload)
+        await updateRecord('scopeNodes', editing.id, {
+          ...payload,
+          customValues: cfForm.build(editing),
+        })
         toast.success('范围项已更新')
       } else {
-        await createRecord('scopeNodes', { ...payload, projectId })
+        await createRecord('scopeNodes', {
+          ...payload,
+          projectId,
+          customValues: cfForm.build(),
+        })
         toast.success('范围项已添加')
       }
       setModalOpen(false)
@@ -455,6 +473,8 @@ export default function ScopePage() {
           rows={flatNodes}
           getRowId={(node) => node.id}
           columns={columns}
+          customColumns={cf.binding}
+          exportName="范围管理"
           rowMeta={(node) => ({ indent: depthMap.get(node.id) ?? 0 })}
           enableSorting={false}
           createDefaults={() => ({
@@ -588,6 +608,7 @@ export default function ScopePage() {
               </Select>
             </Field>
           </div>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

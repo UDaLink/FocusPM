@@ -17,6 +17,8 @@ import { PersonSelect } from '@/components/PersonSelect'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
 import { PersonCellEditor } from '@/components/grid/editors'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -29,6 +31,8 @@ export default function RisksPage() {
   const people = usePersonDirectory()
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'risks', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | RiskStatus>('all')
@@ -48,12 +52,16 @@ export default function RisksPage() {
     return risks.filter((risk) => {
       if (statusFilter !== 'all' && risk.status !== statusFilter) return false
       if (!keyword) return true
-      return `${risk.description} ${risk.measure}`.toLowerCase().includes(keyword)
+      return (
+        `${risk.description} ${risk.measure}`.toLowerCase().includes(keyword) ||
+        cf.matchesSearch(risk, keyword)
+      )
     })
-  }, [risks, search, statusFilter])
+  }, [risks, search, statusFilter, cf])
 
   const openEdit = (risk: Risk) => {
     setEditing(risk)
+    cfForm.start(risk)
     setForm({
       description: risk.description,
       impact: risk.impact,
@@ -70,8 +78,17 @@ export default function RisksPage() {
       toast.error('请填写风险描述')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
-      await updateRecord('risks', editing.id, { ...form, description: form.description.trim() })
+      await updateRecord('risks', editing.id, {
+        ...form,
+        description: form.description.trim(),
+        customValues: cfForm.build(editing),
+      })
       toast.success('风险已更新')
       setEditing(null)
     } catch (error) {
@@ -197,6 +214,8 @@ export default function RisksPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="风险管理"
         createDefaults={() => ({
           description: '',
           impact: 'medium',
@@ -296,6 +315,7 @@ export default function RisksPage() {
               placeholder="准备采取什么措施降低风险"
             />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

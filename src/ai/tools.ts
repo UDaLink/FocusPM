@@ -7,6 +7,15 @@ import {
 } from '@/types/models'
 import { todayISO, uid } from '@/lib/utils'
 import type { AIContextInfo } from './prompt'
+import type { TableField } from '@/types/models'
+import {
+  coerceCustomValue,
+  familyForEntity,
+  getApplicableFields,
+  isEmptyCustomValue,
+  validateCustomValue,
+  type PersonLite,
+} from '@/components/grid/customFieldModel'
 
 export const AI_ENTITIES = [
   'projects',
@@ -226,6 +235,162 @@ export const AI_TOOL_DEFINITIONS = [
   },
 ]
 
+interface CustomInputResolution {
+  ok: boolean
+  error?: string
+  fields?: TableField[]
+  hasInput?: boolean
+  patch?: Record<string, unknown>
+  people?: PersonLite[]
+}
+
+async function loadPeopleForAI(builder: ChangeSetBuilder): Promise<PersonLite[]> {
+  const [resources, customers] = await Promise.all([
+    db.resources.toArray(),
+    db.customers.toArray(),
+  ])
+  const map = new Map<string, PersonLite>()
+  for (const person of resources) {
+    if (!person.deleted) {
+      map.set(person.id, {
+        id: person.id,
+        name: person.name,
+        organization: person.organization,
+        source: 'resource',
+      })
+    }
+  }
+  for (const person of customers) {
+    if (!person.deleted) {
+      map.set(person.id, {
+        id: person.id,
+        name: person.name,
+        organization: person.organization,
+        source: 'customer',
+      })
+    }
+  }
+  for (const item of builder.items) {
+    if (item.kind !== 'create' || !item.after) continue
+    if (item.collection !== 'resources' && item.collection !== 'customers') continue
+    const source = item.collection === 'resources' ? 'resource' : 'customer'
+    map.set(item.recordId, {
+      id: item.recordId,
+      name: String(item.after.name ?? ''),
+      organization: String(item.after.organization ?? ''),
+      source,
+    })
+  }
+  return [...map.values()]
+}
+
+/** 解析 AI 传入的 customValues（键可用列 id 或列名），按 10 种列类型规范化；空值表示清除该列 */
+async function resolveCustomInput(
+  builder: ChangeSetBuilder,
+  entity: AIEntity,
+  row: Record<string, unknown>,
+  rawCustom: unknown,
+): Promise<CustomInputResolution> {
+  const family = familyForEntity(entity, row)
+  if (!family) {
+    if (rawCustom !== undefined && rawCustom !== null) {
+      return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不支持自定义列` }
+    }
+    return { ok: true, fields: [], hasInput: false, patch: {}, people: [] }
+  }
+  const allFields = (await db.tableFields.toArray()).filter((field) => !field.deleted)
+  const projectId =
+    typeof row.projectId === 'string' && row.projectId ? row.projectId : null
+  const fields = getApplicableFields(allFields, family, projectId)
+  const people = await loadPeopleForAI(builder)
+  if (rawCustom === undefined || rawCustom === null) {
+    return { ok: true, fields, hasInput: false, patch: {}, people }
+  }
+  if (typeof rawCustom !== 'object' || Array.isArray(rawCustom)) {
+    return { ok: false, error: 'customValues 必须是对象，例如 {"列id": 值}' }
+  }
+  const patch: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(rawCustom as Record<string, unknown>)) {
+    let field = fields.find((item) => item.id === key)
+    if (!field) {
+      const matches = fields.filter((item) => item.name === key)
+      if (matches.length > 1) {
+        return { ok: false, error: `自定义列名称「${key}」不唯一，请使用列 id 写入` }
+      }
+      field = matches[0]
+    }
+    if (!field) {
+      const available = fields.map((item) => `${item.id}（${item.name}）`).join('、') || '无'
+      return {
+        ok: false,
+        error: `${COLLECTION_ENTITY_LABELS[entity]}没有自定义列「${key}」，可用的列：${available}`,
+      }
+    }
+    try {
+      const coerced = coerceCustomValue(field, value, people)
+      if (isEmptyCustomValue(coerced)) {
+        if (field.required) return { ok: false, error: `自定义列「${field.name}」不能为空` }
+        patch[field.id] = undefined
+      } else {
+        const validation = validateCustomValue(field, coerced)
+        if (validation) return { ok: false, error: validation }
+        patch[field.id] = coerced
+      }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : `「${field.name}」格式不正确` }
+    }
+  }
+  return { ok: true, fields, hasInput: true, patch, people }
+}
+
+function buildCreateCustomValues(
+  resolved: CustomInputResolution,
+): { ok: true; values?: Record<string, unknown> } | { ok: false; error: string } {
+  const fields = resolved.fields ?? []
+  if (fields.length === 0) return { ok: true }
+  const people = resolved.people ?? []
+  const values: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (field.defaultValue === undefined || field.defaultValue === null || field.defaultValue === '') continue
+    try {
+      const value = coerceCustomValue(field, field.defaultValue, people)
+      if (!isEmptyCustomValue(value)) values[field.id] = value
+    } catch {
+      // 默认值失效时忽略，与表格新增保持一致
+    }
+  }
+  for (const [fieldId, value] of Object.entries(resolved.patch ?? {})) {
+    if (value === undefined) delete values[fieldId]
+    else values[fieldId] = value
+  }
+  for (const field of fields) {
+    const validation = validateCustomValue(field, values[field.id])
+    if (validation) return { ok: false, error: validation }
+  }
+  return Object.keys(values).length > 0 ? { ok: true, values } : { ok: true }
+}
+
+function mergeUpdateCustomValues(
+  existingValues: Record<string, unknown> | undefined,
+  resolved: CustomInputResolution,
+): { ok: true; values?: Record<string, unknown> } | { ok: false; error: string } {
+  if (!resolved.hasInput) return { ok: true }
+  const fields = resolved.fields ?? []
+  const values: Record<string, unknown> = { ...(existingValues ?? {}) }
+  for (const [fieldId, value] of Object.entries(resolved.patch ?? {})) {
+    if (value === undefined) delete values[fieldId]
+    else values[fieldId] = value
+  }
+  // 只校验本次涉及的列，避免因历史记录缺少其他必填列而阻塞无关更新
+  for (const fieldId of Object.keys(resolved.patch ?? {})) {
+    const field = fields.find((item) => item.id === fieldId)
+    if (!field) continue
+    const validation = validateCustomValue(field, values[fieldId])
+    if (validation) return { ok: false, error: validation }
+  }
+  return { ok: true, values }
+}
+
 export class ChangeSetBuilder {
   items: ChangeItem[] = []
 
@@ -252,6 +417,7 @@ export class ChangeSetBuilder {
     rawData: Record<string, unknown>,
     context: AIContextInfo,
   ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+    const rawCustom = rawData.customValues
     const data = pickFields(entity, rawData)
     const now = Date.now()
 
@@ -461,6 +627,12 @@ export class ChangeSetBuilder {
         break
     }
 
+    const customResolved = await resolveCustomInput(this, entity, data, rawCustom)
+    if (!customResolved.ok) return { ok: false, error: customResolved.error ?? '自定义列不合法' }
+    const customBuilt = buildCreateCustomValues(customResolved)
+    if (!customBuilt.ok) return { ok: false, error: customBuilt.error }
+    if (customBuilt.values) data.customValues = customBuilt.values
+
     const id = uid()
     const after = { ...data, id, createdAt: now, updatedAt: now, deleted: false }
     const item: ChangeItem = {
@@ -483,19 +655,48 @@ export class ChangeSetBuilder {
     rawData: Record<string, unknown>,
   ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     if (!id) return { ok: false, error: 'update_record 需要 id' }
+    const rawCustom = rawData.customValues
     const patch = pickFields(entity, rawData)
-    if (Object.keys(patch).length === 0) return { ok: false, error: '没有可修改的字段' }
+    if (Object.keys(patch).length === 0 && rawCustom === undefined) {
+      return { ok: false, error: '没有可修改的字段' }
+    }
 
     const pendingCreate = this.findPendingCreate(entity, id)
     if (pendingCreate && pendingCreate.after) {
-      pendingCreate.after = { ...pendingCreate.after, ...patch }
+      const next = { ...pendingCreate.after, ...patch }
+      const resolved = await resolveCustomInput(this, entity, next, rawCustom)
+      if (!resolved.ok) return { ok: false, error: resolved.error ?? '自定义列不合法' }
+      const merged = mergeUpdateCustomValues(
+        pendingCreate.after.customValues as Record<string, unknown> | undefined,
+        resolved,
+      )
+      if (!merged.ok) return { ok: false, error: merged.error }
+      const after = { ...next }
+      if (merged.values !== undefined) {
+        if (Object.keys(merged.values).length > 0) after.customValues = merged.values
+        else delete after.customValues
+      }
+      pendingCreate.after = after
       pendingCreate.label = `${COLLECTION_ENTITY_LABELS[entity]}「${recordTitle(entity, pendingCreate.after)}」`
       return { ok: true, id }
     }
 
     const pendingUpdate = this.findPendingUpdate(entity, id)
     if (pendingUpdate && pendingUpdate.after) {
-      pendingUpdate.after = { ...pendingUpdate.after, ...patch }
+      const next = { ...pendingUpdate.after, ...patch }
+      const resolved = await resolveCustomInput(this, entity, next, rawCustom)
+      if (!resolved.ok) return { ok: false, error: resolved.error ?? '自定义列不合法' }
+      const merged = mergeUpdateCustomValues(
+        pendingUpdate.after.customValues as Record<string, unknown> | undefined,
+        resolved,
+      )
+      if (!merged.ok) return { ok: false, error: merged.error }
+      const after = { ...next }
+      if (merged.values !== undefined) {
+        if (Object.keys(merged.values).length > 0) after.customValues = merged.values
+        else delete after.customValues
+      }
+      pendingUpdate.after = after
       pendingUpdate.label = `${COLLECTION_ENTITY_LABELS[entity]}「${recordTitle(entity, pendingUpdate.after)}」`
       return { ok: true, id }
     }
@@ -503,8 +704,22 @@ export class ChangeSetBuilder {
     const existing = (await db.table(entity).get(id)) as Record<string, unknown> | undefined
     if (!existing || existing.deleted)
       return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不存在：${id}` }
+    const baseAfter = { ...existing, ...patch }
+    const resolved = await resolveCustomInput(this, entity, baseAfter, rawCustom)
+    if (!resolved.ok) return { ok: false, error: resolved.error ?? '自定义列不合法' }
+    const merged = mergeUpdateCustomValues(
+      existing.customValues as Record<string, unknown> | undefined,
+      resolved,
+    )
+    if (!merged.ok) return { ok: false, error: merged.error }
+    const after: Record<string, unknown> = { ...baseAfter }
+    if (merged.values !== undefined) {
+      if (Object.keys(merged.values).length > 0) after.customValues = merged.values
+      else delete after.customValues
+    }
     const now = Date.now()
-    const after = { ...existing, ...patch, id, updatedAt: now }
+    after.id = id
+    after.updatedAt = now
     const item: ChangeItem = {
       id: uid(),
       kind: 'update',

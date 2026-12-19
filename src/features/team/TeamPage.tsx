@@ -7,6 +7,8 @@ import { PersonSelect } from '@/components/PersonSelect'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
 import { PersonCellEditor } from '@/components/grid/editors'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords } from '@/db/hooks'
 import { deleteRecord, updateRecord } from '@/db/repo'
@@ -18,6 +20,8 @@ export default function TeamPage() {
   const resources = useLiveRecords('resources')
   const personMap = useMemo(() => new Map(resources.map((person) => [person.id, person])), [resources])
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'team', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<TeamMember | null>(null)
@@ -29,14 +33,17 @@ export default function TeamPage() {
     if (!keyword) return members
     return members.filter((member) => {
       const person = personMap.get(member.personId)
-      return `${person?.name ?? ''} ${person?.organization ?? ''} ${member.role} ${member.duty} ${member.note}`
-        .toLowerCase()
-        .includes(keyword)
+      return (
+        `${person?.name ?? ''} ${person?.organization ?? ''} ${member.role} ${member.duty} ${member.note}`
+          .toLowerCase()
+          .includes(keyword) || cf.matchesSearch(member, keyword)
+      )
     })
-  }, [members, personMap, search])
+  }, [members, personMap, search, cf])
 
   const openEdit = (member: TeamMember) => {
     setEditing(member)
+    cfForm.start(member)
     setForm({ personId: member.personId, role: member.role, duty: member.duty, note: member.note })
   }
 
@@ -46,7 +53,16 @@ export default function TeamPage() {
       toast.error('请选择或新建资源档案')
       return
     }
-    await updateRecord('teamMembers', editing.id, { ...form, personId: form.personId })
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
+    await updateRecord('teamMembers', editing.id, {
+      ...form,
+      personId: form.personId,
+      customValues: cfForm.build(editing),
+    })
     toast.success('团队成员已更新')
     setEditing(null)
   }
@@ -140,6 +156,8 @@ export default function TeamPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="团队管理"
         createDefaults={() => ({ personId: '', role: '', duty: '', note: '' })}
         normalizeCreate={(draft) => ({
           personId: draft.personId,
@@ -192,6 +210,7 @@ export default function TeamPage() {
           <Field label="备注">
             <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
           </Field>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

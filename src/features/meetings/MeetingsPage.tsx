@@ -16,6 +16,8 @@ import {
 import { PersonSelect } from '@/components/PersonSelect'
 import { SpreadsheetGrid } from '@/components/grid/SpreadsheetGrid'
 import { collectionGridProps, deleteRowsWithUndo } from '@/components/grid/collection'
+import { CustomFieldsForm } from '@/components/grid/CustomFieldControls'
+import { useCustomFieldForm, useCustomFields } from '@/components/grid/useCustomFields'
 import { PersonMultiCellEditor } from '@/components/grid/editors'
 import type { SpreadsheetColumn, SpreadsheetGridHandle } from '@/components/grid/types'
 import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
@@ -55,6 +57,8 @@ export default function MeetingsPage() {
   const meetingTemplates = templates.filter((template) => template.category === 'meeting')
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
   const gridRef = useRef<SpreadsheetGridHandle | null>(null)
+  const cf = useCustomFields({ family: 'meetings', projectId })
+  const cfForm = useCustomFieldForm(cf.fields)
 
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Meeting | null>(null)
@@ -66,9 +70,13 @@ export default function MeetingsPage() {
     const keyword = search.trim().toLowerCase()
     const rows = !keyword
       ? meetings
-      : meetings.filter((meeting) => `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword))
+      : meetings.filter(
+          (meeting) =>
+            `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword) ||
+            cf.matchesSearch(meeting, keyword),
+        )
     return [...rows].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-  }, [meetings, search])
+  }, [meetings, search, cf])
 
   const addAttendee = (personId: string | null) => {
     if (!personId) return
@@ -85,6 +93,7 @@ export default function MeetingsPage() {
 
   const openEdit = (meeting: Meeting) => {
     setEditing(meeting)
+    cfForm.start(meeting)
     setForm({
       title: meeting.title,
       date: meeting.date,
@@ -101,11 +110,17 @@ export default function MeetingsPage() {
       toast.error('请填写会议主题')
       return
     }
+    const customError = cfForm.validate()
+    if (customError) {
+      toast.error(customError)
+      return
+    }
     try {
       const payload = {
         ...form,
         title: form.title.trim(),
         actionItems: form.actionItems.filter((item) => item.content.trim()),
+        customValues: cfForm.build(editing),
       }
       await updateRecord('meetings', editing.id, payload)
       toast.success('会议已更新')
@@ -256,6 +271,8 @@ export default function MeetingsPage() {
         rows={filtered}
         getRowId={(row) => row.id}
         columns={columns}
+        customColumns={cf.binding}
+        exportName="会议纪要"
         createDefaults={() => ({
           title: '',
           date: defaultMeetingDate(),
@@ -490,6 +507,7 @@ export default function MeetingsPage() {
               </div>
             )}
           </div>
+          <CustomFieldsForm fields={cf.fields} values={cfForm.values} onChange={cfForm.setValue} />
         </div>
       </Modal>
 

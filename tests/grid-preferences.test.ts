@@ -12,11 +12,13 @@ describe('表格布局偏好', () => {
       sizing: { name: 220 },
       visibility: { note: false },
       sorting: [{ id: 'name', desc: true }],
+      columnOrder: ['name', 'status', 'actions'],
     })
     const first = await db.tablePreferences.get('projects:all')
     expect(first?.sizing).toEqual({ name: 220 })
     expect(first?.visibility).toEqual({ note: false })
     expect(first?.sorting).toEqual([{ id: 'name', desc: true }])
+    expect(first?.columnOrder).toEqual(['name', 'status', 'actions'])
     expect(first?.deleted).toBe(false)
 
     await saveTableLayout('projects:all', {

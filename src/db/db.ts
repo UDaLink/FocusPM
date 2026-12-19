@@ -19,6 +19,7 @@ import type {
   ScopeNode,
   Stakeholder,
   TeamMember,
+  TableField,
   TablePreference,
   Template,
 } from '@/types/models'
@@ -120,6 +121,7 @@ export class FocusPMDatabase extends Dexie {
   manualEvents!: Table<ManualEvent, string>
   aiConversations!: Table<AIConversation, string>
   operationLogs!: Table<OperationLog, string>
+  tableFields!: Table<TableField, string>
   tablePreferences!: Table<TablePreference, string>
   fileBlobs!: Table<FileBlob, string>
   syncSnapshots!: Table<SyncSnapshot, string>
@@ -151,6 +153,15 @@ export class FocusPMDatabase extends Dexie {
       people: null,
       resources: 'id, updatedAt, deleted',
       customers: 'id, updatedAt, deleted',
+      tablePreferences: 'id, updatedAt, deleted',
+    })
+    // v4：新增可同步的自定义列定义（项目私有 / 全站共享 / 全站系统列）
+    this.version(4).stores({
+      ...V1_STORES,
+      people: null,
+      resources: 'id, updatedAt, deleted',
+      customers: 'id, updatedAt, deleted',
+      tableFields: 'id, tableFamily, projectId, updatedAt, deleted',
       tablePreferences: 'id, updatedAt, deleted',
     })
   }
