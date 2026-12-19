@@ -92,7 +92,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/settings" label="系统管理" icon={Settings} onNavigate={onNavigate} />
       </nav>
       <div className="px-4 pb-3 text-[10px] leading-relaxed text-slate-400">
-        <p>FocusPM v1.0.0 · MIT</p>
+        <p>FocusPM v1.1.0 · MIT</p>
         <p className="mt-0.5">本地优先 · 端到端加密同步</p>
       </div>
     </div>

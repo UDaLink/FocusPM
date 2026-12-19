@@ -50,7 +50,7 @@ import {
 
 type SettingsTab = 'ai' | 'sync' | 'data' | 'appearance'
 
-const APP_VERSION = '1.0.0'
+const APP_VERSION = '1.1.0'
 const REPO_URL = 'https://github.com/UDaLink/FocusPM'
 
 export default function SettingsPage() {
