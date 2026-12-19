@@ -19,7 +19,7 @@ FocusPM 的 AI 助手位于右侧推拉式侧边栏，支持对话读写系统�
 
 `runAgent`（`src/ai/client.ts`）最多执行 8 步工具循环：
 
-1. 构造系统提示词：包含当前日期、模块命名、16 个 AI 可操作实体的字段说明与枚举、已有项目列表、当前页面所在项目（`currentProjectId`）等上下文。
+1. 构造系统提示词：包含当前日期、模块命名、17 个 AI 可操作实体的字段说明与枚举、已有项目列表、当前页面所在项目（`currentProjectId`）等上下文。
 2. 携带 `AI_TOOL_DEFINITIONS` 请求模型并流式接收回复：正文增量实时显示，`tool_calls` 增量按索引拼接完整参数。
 3. 若模型返回工具调用，逐个交给 `executeTool` 执行：
    - `query_data`：只读查询，直接读取本地数据库（支持按实体、项目、关键词、状态筛选与数量限制）；
@@ -27,15 +27,15 @@ FocusPM 的 AI 助手位于右侧推拉式侧边栏，支持对话读写系统�
 4. 将工具结果以 `role: "tool"` 消息回填给模型，继续下一轮，直到模型不再调用工具或达到最大步数。
 5. 最终返回助手正文与（可能为空的）`ChangeSet`，随助手消息一起保存到当前 `AIConversation`。
 
-### 可操作实体（16 个）
+### 可操作实体（17 个）
 
-`projects`、`scopeNodes`、`scheduleItems`、`teamMembers`、`stakeholders`、`meetings`、`risks`、`issues`、`deliverables`、`projectResources`、`retrospectives`、`people`、`archiveItems`（AI 仅可创建链接类型，文件原件须用户自行上传）、`templates`、`personalTodos`、`manualEvents`。
+`projects`、`scopeNodes`、`scheduleItems`、`teamMembers`、`stakeholders`、`meetings`、`risks`、`issues`、`deliverables`、`projectResources`、`retrospectives`、`resources`（资源中心）、`customers`（客户中心）、`archiveItems`（AI 仅可创建链接类型，文件原件须用户自行上传）、`templates`、`personalTodos`、`manualEvents`。
 
 ### 校验与规范化
 
 - 必填字段校验（如项目名称、任务描述、风险描述等），枚举字段回退默认值。
 - 项目内实体会自动补齐 `projectId`（优先使用参数中的 `projectId`，否则使用当前页面项目），并校验项目存在。
-- `people` 创建时自动查重：同名且单位 / 电话 / 邮箱匹配则复用已有人员。
+- `teamMembers` 必须引用 `resources` 中的资源档案；`stakeholders` 必须引用 `customers` 中的客户档案；负责人、会议参会人与行动项负责人可引用两类档案；系统提示词会要求 AI 先查重再创建。
 - 同一轮对话中对「待确认新建」记录的后续修改 / 删除会合并或取消对应变更项；对待确认新建项目下的实体允许直接引用其预生成 `id`。
 - `archiveItems` 禁止 AI 创建 `file` 类型；复盘每项目仅允许一份，重复创建会提示改用修改。
 - `update_record` / `delete_record` 会校验目标记录存在，并保存修改前快照用于预览与撤销。
@@ -48,7 +48,7 @@ FocusPM 的 AI 助手位于右侧推拉式侧边栏，支持对话读写系统�
 2. **确认写入**：`applyChangeSet` 在单个 Dexie 读写事务中执行所有选中项：
    - 创建：写入记录并补全 `id` / 时间戳 / `deleted: false`；
    - 修改：合并字段并更新 `updatedAt`；
-   - 删除：软删除；删除项目时级联软删除 10 个项目级集合；删除人员时级联软删除团队成员与相关方引用。
+   - 删除：软删除；删除项目时级联软删除 10 个项目级集合；删除资源 / 客户档案时级联软删除团队成员 / 相关方引用，并清空负责人、会议参会人与行动项负责人引用。
    - 同时生成 `OperationLog`，记录每条受影响记录的 `before` / `after` 快照，并将变更集状态标记为 `applied`。
 3. **放弃**：将变更集状态标记为 `discarded`，不写库。
 4. **撤销**：`undoOperationLog` 按日志逆序还原：
@@ -64,17 +64,17 @@ FocusPM 的 AI 助手位于右侧推拉式侧边栏，支持对话读写系统�
 
 实现见 [`src/ai/parsers.ts`](../src/ai/parsers.ts)。支持格式与处理方式：
 
-| 格式 | 解析方式 |
-| --- | --- |
-| PDF（`.pdf`） | `pdfjs-dist` 在浏览器内提取文本（最多前 200 页） |
-| Word（`.docx`） | `mammoth` 提取原始文本 |
-| Excel（`.xlsx` / `.xls`） | `xlsx` 读取为 CSV 文本（最多前 30 个工作表） |
-| 文本（`.csv` / `.md` / `.txt` / `.json`） | `File.text()` 读取 |
-| 图片（`.png` / `.jpg` / `.jpeg`） | 转 DataURL，交给「视觉模型」多模态理解 |
+| 格式                                      | 解析方式                                         |
+| ----------------------------------------- | ------------------------------------------------ |
+| PDF（`.pdf`）                             | `pdfjs-dist` 在浏览器内提取文本（最多前 200 页） |
+| Word（`.docx`）                           | `mammoth` 提取原始文本                           |
+| Excel（`.xlsx` / `.xls`）                 | `xlsx` 读取为 CSV 文本（最多前 30 个工作表）     |
+| 文本（`.csv` / `.md` / `.txt` / `.json`） | `File.text()` 读取                               |
+| 图片（`.png` / `.jpg` / `.jpeg`）         | 转 DataURL，交给「视觉模型」多模态理解           |
 
 - 解析在浏览器本地完成，不经过第三方服务器；单文件提取文本超过 60,000 字符时会截断并提示。
-- 解析结果作为用户消息的上下文发送给 AI，AI 结合系统提示词与工具（如先创建项目、再批量创建任务 / 交付物 / 人员）产出结构化变更草稿，用户在预览卡片中确认后才会写入系统。
-- 上传的资料**不会被保存原件**；如果用户需要长期归档原件，请自行到「资料管理 → 归档库」上传。
+- 解析结果作为用户消息的上下文发送给 AI，AI 结合系统提示词与工具（如先创建项目、再批量创建任务 / 交付物 / 资源档案或客户档案）产出结构化变更草稿，用户在预览卡片中确认后才会写入系统。
+- 上传的资料**不会被保存原件**；如果用户需要长期归档原件，请自行到「资料中心 → 归档库」上传。
 - 图片上传需要先在「系统管理 → AI 模型」配置视觉模型，否则发送时会收到明确提示。
 
 ## 对话记录

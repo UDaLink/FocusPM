@@ -1,12 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Handshake,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { Handshake, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -28,8 +23,11 @@ import type { Stakeholder, StakeholderType } from '@/types/models'
 export default function StakeholdersPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const stakeholders = useLiveRecords('stakeholders', projectId)
-  const people = useLiveRecords('people')
-  const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
+  const customers = useLiveRecords('customers')
+  const personMap = useMemo(
+    () => new Map(customers.map((person) => [person.id, person])),
+    [customers],
+  )
 
   const [search, setSearch] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -61,14 +59,19 @@ export default function StakeholdersPage() {
 
   const openEdit = (item: Stakeholder) => {
     setEditing(item)
-    setForm({ personId: item.personId, identity: item.identity, matters: item.matters, notes: item.notes })
+    setForm({
+      personId: item.personId,
+      identity: item.identity,
+      matters: item.matters,
+      notes: item.notes,
+    })
     setModalOpen(true)
   }
 
   const handleSave = async () => {
     const personId = form.personId
     if (!personId) {
-      toast.error('请选择或新建一名人员')
+      toast.error('请选择或新建客户档案')
       return
     }
     if (editing) {
@@ -76,7 +79,7 @@ export default function StakeholdersPage() {
       toast.success('相关方已更新')
     } else {
       await createRecord('stakeholders', { ...form, personId, projectId })
-      toast.success('相关方已添加，人员已同步到全局人员管理')
+      toast.success('相关方已添加，档案已同步到客户中心')
     }
     setModalOpen(false)
   }
@@ -89,7 +92,7 @@ export default function StakeholdersPage() {
       sortValue: (row) => personMap.get(row.personId)?.name ?? '',
       render: (row) => (
         <span className="font-medium text-slate-800 dark:text-slate-100">
-          {personMap.get(row.personId)?.name ?? '（人员已删除）'}
+          {personMap.get(row.personId)?.name ?? '（客户档案已删除）'}
         </span>
       ),
     },
@@ -99,7 +102,9 @@ export default function StakeholdersPage() {
       width: 180,
       render: (row) => {
         const person = personMap.get(row.personId)
-        return person ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}` : '—'
+        return person
+          ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}`
+          : '—'
       },
     },
     {
@@ -113,19 +118,43 @@ export default function StakeholdersPage() {
         </Badge>
       ),
     },
-    { key: 'matters', header: '对接事项', width: 200, render: (row) => <span className="truncate">{row.matters || '—'}</span> },
-    { key: 'notes', header: '核心诉求 / 沟通注意事项', render: (row) => <span className="truncate">{row.notes || '—'}</span> },
+    {
+      key: 'matters',
+      header: '对接事项',
+      width: 200,
+      render: (row) => <span className="truncate">{row.matters || '—'}</span>,
+    },
+    {
+      key: 'notes',
+      header: '核心诉求 / 沟通注意事项',
+      render: (row) => <span className="truncate">{row.notes || '—'}</span>,
+    },
     {
       key: 'actions',
       header: '操作',
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="移除" aria-label="移除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="移除"
+            aria-label="移除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -137,11 +166,20 @@ export default function StakeholdersPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">相关方管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">记录客户及外部干系人的对接事项、诉求与沟通注意事项</p>
+          <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">
+            相关方管理
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-400">
+            记录客户及外部干系人的对接事项、诉求与沟通注意事项
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索相关方…" className="w-48" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索相关方…"
+            className="w-48"
+          />
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-3.5 w-3.5" />
             添加相关方
@@ -186,17 +224,20 @@ export default function StakeholdersPage() {
         }
       >
         <div className="space-y-3">
-          <Field label="人员" required hint="从全局人员库选择，或点击右侧 + 新建（自动去重）">
+          <Field label="客户档案" required hint="从客户中心选择，或点击右侧 + 新建（自动去重）">
             <PersonSelect
               value={form.personId}
               onChange={(personId) => setForm({ ...form, personId })}
+              source="customer"
               allowCreate
             />
           </Field>
           <Field label="身份">
             <Select
               value={form.identity}
-              onChange={(event) => setForm({ ...form, identity: event.target.value as StakeholderType })}
+              onChange={(event) =>
+                setForm({ ...form, identity: event.target.value as StakeholderType })
+              }
             >
               {STAKEHOLDER_TYPE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -227,7 +268,7 @@ export default function StakeholdersPage() {
       <ConfirmDialog
         open={Boolean(deleting)}
         title="移除相关方"
-        description="从本项目的相关方管理中移除该条目（不会删除全局人员档案），是否继续？"
+        description="从本项目的相关方管理中移除该条目（不会删除客户中心档案），是否继续？"
         confirmText="移除"
         danger
         onClose={() => setDeleting(null)}

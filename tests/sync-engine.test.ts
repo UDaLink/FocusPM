@@ -53,7 +53,9 @@ class MemoryDav {
     return this.files.get(path) ?? null
   }
 
-  async putFiles(items: Array<{ path: string; data: Uint8Array }>): Promise<Map<string, string | undefined>> {
+  async putFiles(
+    items: Array<{ path: string; data: Uint8Array }>,
+  ): Promise<Map<string, string | undefined>> {
     this.calls.putFiles++
     const result = new Map<string, string | undefined>()
     for (const item of items) result.set(item.path, this.write(item.path, item.data))
@@ -203,11 +205,15 @@ describe('同步引擎（批量往返优化）', () => {
     expect(dav.files.has(`${REMOTE_DATA_DIR}/risks.enc`)).toBe(false)
 
     // 记录 ETag + 上次同步时间后，再做一次无改动同步
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
+    await saveLocalSettings({
+      lastSyncAt: first.summary.at,
+      syncETags: first.etags,
+      syncVersions: first.versions,
+    })
     dav.calls = { ...ZERO_CALLS }
 
     const second = await syncVault(dav, key, META)
-    expect(second.summary.skippedCollections).toBe(18)
+    expect(second.summary.skippedCollections).toBe(19)
     expect(second.summary.uploadedRecords).toBe(0)
     expect(second.summary.downloadedRecords).toBe(0)
     // 稳态：只有一次批量目录探测，不再逐个集合下载
@@ -234,7 +240,11 @@ describe('同步引擎（批量往返优化）', () => {
       deleted: false,
     })
     const first = await syncVault(dav, key, META)
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
+    await saveLocalSettings({
+      lastSyncAt: first.summary.at,
+      syncETags: first.etags,
+      syncVersions: first.versions,
+    })
     dav.calls = { ...ZERO_CALLS }
 
     const updatedAt = first.summary.at + 10
@@ -246,11 +256,15 @@ describe('同步引擎（批量往返优化）', () => {
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.getFiles).toBe(0)
     expect(dav.calls.putFiles).toBe(1)
-    expect(third.summary.skippedCollections).toBe(17)
+    expect(third.summary.skippedCollections).toBe(18)
 
     // 上传后返回的 ETag 应与云端最新版本一致（用于下次跳过下载）
     expect(third.etags.projects).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/projects.enc`))
-    await saveLocalSettings({ lastSyncAt: third.summary.at, syncETags: third.etags, syncVersions: third.versions })
+    await saveLocalSettings({
+      lastSyncAt: third.summary.at,
+      syncETags: third.etags,
+      syncVersions: third.versions,
+    })
     const settings = await getLocalSettings()
     expect(settings.syncETags?.projects).toBe(third.etags.projects)
   })
@@ -272,7 +286,11 @@ describe('同步引擎（批量往返优化）', () => {
       deleted: false,
     })
     const first = await syncVault(dav, key, META)
-    await saveLocalSettings({ lastSyncAt: first.summary.at, syncETags: first.etags, syncVersions: first.versions })
+    await saveLocalSettings({
+      lastSyncAt: first.summary.at,
+      syncETags: first.etags,
+      syncVersions: first.versions,
+    })
 
     // 模拟另一台设备把风险改得更晚，并写入远端
     const { encryptJson } = await import('@/sync/crypto')
@@ -305,10 +323,14 @@ describe('同步引擎（批量往返优化）', () => {
 
     // 只拉取未上传的集合也要记录远端 ETag 与合并后的本地版本，下一次同步才能稳态跳过
     expect(result.etags.risks).toBe(dav.etags.get(`${REMOTE_DATA_DIR}/risks.enc`))
-    await saveLocalSettings({ lastSyncAt: result.summary.at, syncETags: result.etags, syncVersions: result.versions })
+    await saveLocalSettings({
+      lastSyncAt: result.summary.at,
+      syncETags: result.etags,
+      syncVersions: result.versions,
+    })
     dav.calls = { ...ZERO_CALLS }
     const steady = await syncVault(dav, key, META)
-    expect(steady.summary.skippedCollections).toBe(18)
+    expect(steady.summary.skippedCollections).toBe(19)
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.getFiles).toBe(0)
     expect(dav.calls.putFiles).toBe(0)
@@ -375,7 +397,7 @@ describe('同步引擎（批量往返优化）', () => {
     await tableOf('projects').update('p1', { name: '快路径更名', updatedAt })
     const fast = await syncVault(dav, key, META)
     expect(fast.summary.uploadedRecords).toBe(1)
-    expect(fast.summary.skippedCollections).toBe(17)
+    expect(fast.summary.skippedCollections).toBe(18)
     expect(dav.calls.probeAndConditionalPut).toBe(1)
     expect(dav.calls.probeDirs).toBe(0)
     expect(dav.calls.getFiles).toBe(0)
@@ -398,7 +420,7 @@ describe('同步引擎（批量往返优化）', () => {
     })
     dav.calls = { ...ZERO_CALLS }
     const steady = await syncVault(dav, key, META)
-    expect(steady.summary.skippedCollections).toBe(18)
+    expect(steady.summary.skippedCollections).toBe(19)
     expect(dav.calls.probeDirs).toBe(1)
     expect(dav.calls.probeAndConditionalPut).toBe(0)
   })

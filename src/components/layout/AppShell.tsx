@@ -1,8 +1,9 @@
 import { Suspense, useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
   Bot,
+  Building2,
   Cloud,
   CloudOff,
   FolderKanban,
@@ -11,7 +12,6 @@ import {
   Loader2,
   Menu,
   Settings,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react'
@@ -25,12 +25,15 @@ import { AiSidebar } from '@/features/ai/AiSidebar'
 const MAIN_NAV = [
   { to: '/', label: '工作台', icon: LayoutDashboard, end: true },
   { to: '/projects', label: '项目中心', icon: FolderKanban, end: false },
-  { to: '/people', label: '人员管理', icon: Users, end: false },
-]
-
-const MATERIAL_NAV = [
-  { to: '/archive', label: '归档库', icon: Library },
-  { to: '/templates', label: '模板库', icon: Sparkles },
+  { to: '/resources', label: '资源中心', icon: Users, end: false },
+  { to: '/customers', label: '客户中心', icon: Building2, end: false },
+  {
+    to: '/archive',
+    label: '资料中心',
+    icon: Library,
+    end: false,
+    matchPaths: ['/archive', '/templates'],
+  },
 ]
 
 function NavItem({
@@ -38,14 +41,18 @@ function NavItem({
   label,
   icon: Icon,
   end,
+  matchPaths,
   onNavigate,
 }: {
   to: string
   label: string
   icon: typeof Users
   end?: boolean
+  matchPaths?: string[]
   onNavigate?: () => void
 }) {
+  const { pathname } = useLocation()
+  const matched = matchPaths?.some((path) => pathname === path || pathname.startsWith(`${path}/`))
   return (
     <NavLink
       to={to}
@@ -54,7 +61,7 @@ function NavItem({
       className={({ isActive }) =>
         cn(
           'flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-150',
-          isActive
+          isActive || matched
             ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
             : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100',
         )
@@ -81,10 +88,6 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         {MAIN_NAV.map((item) => (
           <NavItem key={item.to} {...item} onNavigate={onNavigate} />
         ))}
-        <div className="pt-3 pb-1 pl-2.5 text-[11px] font-medium text-slate-400">资料管理</div>
-        {MATERIAL_NAV.map((item) => (
-          <NavItem key={item.to} {...item} onNavigate={onNavigate} />
-        ))}
         <div className="my-2 border-t border-slate-200/70 dark:border-slate-800" />
         <NavItem to="/settings" label="系统管理" icon={Settings} onNavigate={onNavigate} />
       </nav>
@@ -109,7 +112,9 @@ function SyncStatusChip() {
 
   if (!settings || !keyReady) return null
   const configured = Boolean(
-    settings.sync.davUrl.trim() && settings.sync.username.trim() && settings.sync.appPassword.trim(),
+    settings.sync.davUrl.trim() &&
+    settings.sync.username.trim() &&
+    settings.sync.appPassword.trim(),
   )
 
   let label = '未配置同步'
@@ -153,7 +158,9 @@ function SyncStatusChip() {
       .then((summary) => {
         if (!summary) return
         toast.success(
-          summary.skippedCollections > 0 && summary.uploadedRecords === 0 && summary.downloadedRecords === 0
+          summary.skippedCollections > 0 &&
+            summary.uploadedRecords === 0 &&
+            summary.downloadedRecords === 0
             ? `已是最新（${(summary.durationMs / 1000).toFixed(1)}s）`
             : `同步完成：上传 ${summary.uploadedRecords} / 下载 ${summary.downloadedRecords} 条（${(summary.durationMs / 1000).toFixed(1)}s）`,
         )
@@ -197,7 +204,9 @@ function UnlockDialog() {
   }, [open, settings?.sync.rememberKey])
 
   const configured = Boolean(
-    settings?.sync.davUrl.trim() && settings?.sync.username.trim() && settings?.sync.appPassword.trim(),
+    settings?.sync.davUrl.trim() &&
+    settings?.sync.username.trim() &&
+    settings?.sync.appPassword.trim(),
   )
 
   const handleUnlock = async () => {
@@ -234,7 +243,11 @@ function UnlockDialog() {
       footer={
         <>
           <Button onClick={close}>取消</Button>
-          <Button variant="primary" disabled={busy || !configured} onClick={() => void handleUnlock()}>
+          <Button
+            variant="primary"
+            disabled={busy || !configured}
+            onClick={() => void handleUnlock()}
+          >
             {busy ? '解锁中…' : '解锁并同步'}
           </Button>
         </>
@@ -255,7 +268,11 @@ function UnlockDialog() {
         </div>
       ) : (
         <div className="space-y-3">
-          <Field label="同步口令" required hint="首次使用时会用该口令创建加密保险库；换设备请输入同一个口令">
+          <Field
+            label="同步口令"
+            required
+            hint="首次使用时会用该口令创建加密保险库；换设备请输入同一个口令"
+          >
             <Input
               type="password"
               autoFocus

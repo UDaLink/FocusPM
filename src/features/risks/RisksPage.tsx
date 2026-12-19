@@ -1,12 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { AlertTriangle,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -21,14 +16,9 @@ import {
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
-import { useLiveRecords } from '@/db/hooks'
+import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
 import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
-import {
-  RISK_IMPACT_OPTIONS,
-  RISK_STATUS_OPTIONS,
-  optionLabel,
-  optionTone,
-} from '@/lib/constants'
+import { RISK_IMPACT_OPTIONS, RISK_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import { fmtDate } from '@/lib/utils'
 import type { Risk, RiskImpact, RiskStatus } from '@/types/models'
 
@@ -44,7 +34,7 @@ const EMPTY = {
 export default function RisksPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const risks = useLiveRecords('risks', projectId)
-  const people = useLiveRecords('people')
+  const people = usePersonDirectory()
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
 
   const [search, setSearch] = useState('')
@@ -107,7 +97,9 @@ export default function RisksPage() {
       header: '风险描述',
       width: 'minmax(180px,1.5fr)',
       sortValue: (row) => row.description,
-      render: (row) => <span className="font-medium text-slate-800 dark:text-slate-100">{row.description}</span>,
+      render: (row) => (
+        <span className="font-medium text-slate-800 dark:text-slate-100">{row.description}</span>
+      ),
     },
     {
       key: 'impact',
@@ -115,7 +107,9 @@ export default function RisksPage() {
       width: 84,
       sortValue: (row) => ({ high: 0, medium: 1, low: 2 })[row.impact],
       render: (row) => (
-        <Badge tone={optionTone(RISK_IMPACT_OPTIONS, row.impact)}>{optionLabel(RISK_IMPACT_OPTIONS, row.impact)}</Badge>
+        <Badge tone={optionTone(RISK_IMPACT_OPTIONS, row.impact)}>
+          {optionLabel(RISK_IMPACT_OPTIONS, row.impact)}
+        </Badge>
       ),
     },
     {
@@ -128,7 +122,7 @@ export default function RisksPage() {
       key: 'owner',
       header: '负责人',
       width: 100,
-      render: (row) => (row.ownerId ? personMap.get(row.ownerId)?.name ?? '—' : '—'),
+      render: (row) => (row.ownerId ? (personMap.get(row.ownerId)?.name ?? '—') : '—'),
     },
     {
       key: 'dueDate',
@@ -143,7 +137,9 @@ export default function RisksPage() {
       width: 86,
       sortValue: (row) => row.status,
       render: (row) => (
-        <Badge tone={optionTone(RISK_STATUS_OPTIONS, row.status)}>{optionLabel(RISK_STATUS_OPTIONS, row.status)}</Badge>
+        <Badge tone={optionTone(RISK_STATUS_OPTIONS, row.status)}>
+          {optionLabel(RISK_STATUS_OPTIONS, row.status)}
+        </Badge>
       ),
     },
     {
@@ -152,11 +148,26 @@ export default function RisksPage() {
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -169,10 +180,17 @@ export default function RisksPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">风险管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">记录潜在风险、影响与应对措施；开放 / 应对中的风险会自动进入工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            记录潜在风险、影响与应对措施；开放 / 应对中的风险会自动进入工作台
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索风险…" className="w-44" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索风险…"
+            className="w-44"
+          />
           <Select
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value as 'all' | RiskStatus)}
@@ -272,7 +290,12 @@ export default function RisksPage() {
             </Field>
           </div>
           <Field label="负责人">
-            <PersonSelect value={form.ownerId} onChange={(ownerId) => setForm({ ...form, ownerId })} allowCreate />
+            <PersonSelect
+              value={form.ownerId}
+              onChange={(ownerId) => setForm({ ...form, ownerId })}
+              source="both"
+              allowCreate
+            />
           </Field>
           <Field label="应对措施">
             <Textarea

@@ -30,7 +30,7 @@ const FIELD_LABELS: Record<string, string> = {
   progress: '进度（%）',
   dependencies: '前置依赖',
   linkId: '跨清单关联',
-  personId: '人员',
+  personId: '关联档案',
   role: '角色',
   duty: '分工',
   note: '备注',
@@ -90,7 +90,10 @@ const LONG_TEXT_KEYS = new Set([
   'duty',
 ])
 
-const KIND_META: Record<ChangeItem['kind'], { label: string; tone: 'green' | 'blue' | 'red'; icon: typeof Plus }> = {
+const KIND_META: Record<
+  ChangeItem['kind'],
+  { label: string; tone: 'green' | 'blue' | 'red'; icon: typeof Plus }
+> = {
   create: { label: '新增', tone: 'green', icon: Plus },
   update: { label: '修改', tone: 'blue', icon: PencilLine },
   delete: { label: '删除', tone: 'red', icon: Trash2 },
@@ -117,7 +120,13 @@ const ENUM_DISPLAY: Record<string, Record<string, string>> = {
   planType: { milestone: '里程碑计划', project: '项目计划', dev: '开发计划' },
   identity: { client: '客户', supplier: '供应商', partner: '合作方', other: '其他' },
   type: { account: '账号密码', link: '文档链接', note: '备注' },
-  category: { meeting: '会议纪要', retrospective: '项目复盘', acceptance: '验收清单', risk: '风险登记', other: '其他' },
+  category: {
+    meeting: '会议纪要',
+    retrospective: '项目复盘',
+    acceptance: '验收清单',
+    risk: '风险登记',
+    other: '其他',
+  },
 }
 
 function displayValue(key: string, value: unknown): string {
@@ -133,13 +142,20 @@ function editableKeys(item: ChangeItem): string[] {
   if (item.kind === 'delete') return []
   if (item.kind === 'update' && item.before && item.after) {
     return Object.keys(item.after).filter(
-      (key) => !META_KEYS.has(key) && JSON.stringify(item.after?.[key]) !== JSON.stringify(item.before?.[key]),
+      (key) =>
+        !META_KEYS.has(key) &&
+        JSON.stringify(item.after?.[key]) !== JSON.stringify(item.before?.[key]),
     )
   }
   return Object.keys(item.after ?? {}).filter((key) => {
     if (META_KEYS.has(key) || key === 'projectId') return false
     const value = item.after?.[key]
-    return value !== '' && value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
+    return (
+      value !== '' &&
+      value !== null &&
+      value !== undefined &&
+      !(Array.isArray(value) && value.length === 0)
+    )
   })
 }
 
@@ -231,7 +247,12 @@ function ReadonlyFields({ item }: { item: ChangeItem }) {
     return Object.keys(source).filter((key) => {
       if (META_KEYS.has(key) || key === 'projectId') return false
       const value = source[key]
-      return value !== '' && value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
+      return (
+        value !== '' &&
+        value !== null &&
+        value !== undefined &&
+        !(Array.isArray(value) && value.length === 0)
+      )
     })
   }, [item])
 
@@ -320,9 +341,7 @@ export function ChangeSetCard({
             {draft.summary}
           </p>
         </div>
-        {changeSet.status === 'applied' && (
-          <Badge tone="green">已写入</Badge>
-        )}
+        {changeSet.status === 'applied' && <Badge tone="green">已写入</Badge>}
         {changeSet.status === 'discarded' && <Badge tone="gray">已放弃</Badge>}
         {changeSet.status === 'undone' && <Badge tone="amber">已撤销</Badge>}
       </div>
@@ -378,8 +397,13 @@ export function ChangeSetCard({
                     ) : (
                       <div className="flex flex-col gap-2">
                         {keys.map((key) => (
-                          <div key={key} className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-x-3 gap-y-1">
-                            <span className="pt-1 text-[11px] text-slate-400">{FIELD_LABELS[key] ?? key}</span>
+                          <div
+                            key={key}
+                            className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-x-3 gap-y-1"
+                          >
+                            <span className="pt-1 text-[11px] text-slate-400">
+                              {FIELD_LABELS[key] ?? key}
+                            </span>
                             <div className="min-w-0">
                               <ValueEditor
                                 fieldKey={key}

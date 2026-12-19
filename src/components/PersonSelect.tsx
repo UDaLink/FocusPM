@@ -11,8 +11,9 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Plus, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, Field, Input, Modal } from '@/components/ui'
-import { useLiveRecords } from '@/db/hooks'
+import { usePersonDirectory } from '@/db/hooks'
 import { findOrCreatePerson } from '@/db/repo'
+import { PERSON_SOURCE_LABELS, PERSON_SOURCE_SHORT_LABELS } from '@/lib/personRefs'
 import {
   filterAndRankPeople,
   loadPinyinForNames,
@@ -22,6 +23,7 @@ import {
   type Range,
 } from '@/lib/personSearch'
 import { cn } from '@/lib/utils'
+import type { PersonSource } from '@/types/models'
 
 function Highlighted({ text, ranges }: { text: string; ranges?: Range[] }) {
   const segments = splitHighlight(text, ranges)
@@ -45,31 +47,48 @@ function Highlighted({ text, ranges }: { text: string; ranges?: Range[] }) {
 
 let listboxSeq = 0
 
-/** 人员模糊搜索下拉：支持姓名 / 单位 / 岗位 / 电话 / 邮箱与拼音全拼、首字母，allowCreate 时支持直接新建并自动去重 */
+/**
+ * 档案模糊搜索下拉：支持姓名 / 单位 / 岗位 / 电话 / 邮箱与拼音全拼、首字母。
+ * source 指定来源：resource 只选资源中心、customer 只选客户中心、both 两边都能选并标明来源。
+ */
 export function PersonSelect({
   value,
   onChange,
+  source,
   allowCreate = false,
   className,
   placeholder = '未指定',
 }: {
   value: string | null
   onChange: (personId: string | null) => void
+  source: PersonSource | 'both'
   allowCreate?: boolean
   className?: string
   placeholder?: string
 }) {
-  const people = useLiveRecords('people')
+  const directory = usePersonDirectory()
+  const candidates = useMemo(
+    () => (source === 'both' ? directory : directory.filter((person) => person.source === source)),
+    [directory, source],
+  )
   const sortedPeople = useMemo(
-    () => [...people].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')),
-    [people],
+    () =>
+      [...candidates].sort((a, b) => {
+        const byName = a.name.localeCompare(b.name, 'zh-CN')
+        if (byName !== 0) return byName
+        return a.source === b.source ? 0 : a.source === 'resource' ? -1 : 1
+      }),
+    [candidates],
   )
   const selectedPerson = useMemo(
-    () => (value ? people.find((person) => person.id === value) : undefined),
-    [people, value],
+    () => (value ? directory.find((person) => person.id === value) : undefined),
+    [directory, value],
   )
+  const showSourceInValue = source === 'both' && Boolean(selectedPerson)
   const displayValue = selectedPerson
-    ? `${selectedPerson.name}${selectedPerson.organization ? `（${selectedPerson.organization}）` : ''}`
+    ? `${selectedPerson.name}${selectedPerson.organization ? `（${selectedPerson.organization}）` : ''}${
+        showSourceInValue ? ` · ${PERSON_SOURCE_SHORT_LABELS[selectedPerson.source]}` : ''
+      }`
     : ''
 
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -89,10 +108,14 @@ export function PersonSelect({
   })
 
   const [createOpen, setCreateOpen] = useState(false)
+  const [createSource, setCreateSource] = useState<PersonSource>('resource')
   const [form, setForm] = useState({ name: '', organization: '', title: '', phone: '', email: '' })
 
   const keyword = query.trim()
-  const peopleKey = useMemo(() => sortedPeople.map((person) => person.name).join('\u0001'), [sortedPeople])
+  const peopleKey = useMemo(
+    () => sortedPeople.map((person) => person.name).join('\u0001'),
+    [sortedPeople],
+  )
   const needsPinyin = open && queryNeedsPinyin(keyword) && sortedPeople.length > 0
 
   /* 拼音按需加载（首次输入英文字母时加载 pinyin-pro，模块级缓存） */
@@ -117,8 +140,12 @@ export function PersonSelect({
     () => filterAndRankPeople(sortedPeople, keyword, pinyinMap),
     [sortedPeople, keyword, pinyinMap],
   )
-  const showCreateOption = allowCreate && keyword.length > 0
-  const optionCount = results.length + (showCreateOption ? 1 : 0)
+  const createTargets: PersonSource[] = allowCreate
+    ? source === 'both'
+      ? ['resource', 'customer']
+      : [source]
+    : []
+  const optionCount = results.length + createTargets.length
 
   const updatePosition = useCallback(() => {
     const rect = wrapRef.current?.getBoundingClientRect()
@@ -174,11 +201,24 @@ export function PersonSelect({
     inputRef.current?.focus()
   }
 
-  const openCreateModal = (name = '') => {
+  const openCreateModal = (target: PersonSource, name = '') => {
     setOpen(false)
     setQuery('')
+    setCreateSource(target)
     setForm({ name: name.trim(), organization: '', title: '', phone: '', email: '' })
     setCreateOpen(true)
+  }
+
+  const handlePlusClick = () => {
+    if (source === 'both') {
+      setQuery('')
+      setActiveIndex(sortedPeople.length)
+      setOpen(true)
+      updatePosition()
+      inputRef.current?.focus()
+      return
+    }
+    openCreateModal(source, '')
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -210,8 +250,9 @@ export function PersonSelect({
       if (activeIndex < results.length) {
         const chosen = results[activeIndex]?.person
         if (chosen) choose(chosen.id)
-      } else if (showCreateOption) {
-        openCreateModal(keyword)
+      } else {
+        const target = createTargets[activeIndex - results.length]
+        if (target) openCreateModal(target, keyword)
       }
       return
     }
@@ -233,12 +274,24 @@ export function PersonSelect({
       toast.error('请填写姓名')
       return
     }
-    const person = await findOrCreatePerson(form)
+    const person = await findOrCreatePerson(createSource, form)
     onChange(person.id)
     setCreateOpen(false)
     setForm({ name: '', organization: '', title: '', phone: '', email: '' })
-    toast.success('已选用人员')
+    toast.success(`已选用${PERSON_SOURCE_SHORT_LABELS[createSource]}档案`)
   }
+
+  const emptyText = keyword
+    ? '未找到匹配档案'
+    : sortedPeople.length === 0
+      ? source === 'both'
+        ? allowCreate
+          ? '暂无档案，可点击下方新建'
+          : '暂无档案'
+        : allowCreate
+          ? `暂无${PERSON_SOURCE_SHORT_LABELS[source]}档案，可点击下方新建`
+          : `暂无${PERSON_SOURCE_SHORT_LABELS[source]}档案`
+      : '暂无匹配档案'
 
   let dropdown: ReactNode = null
   if (open) {
@@ -254,9 +307,7 @@ export function PersonSelect({
           className="max-h-64 overflow-y-auto overscroll-contain p-1"
         >
           {results.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-slate-400">
-              {keyword ? '未找到匹配人员' : people.length === 0 ? '暂无人员，可点击右侧 + 新建' : '暂无匹配人员'}
-            </div>
+            <div className="px-2 py-3 text-center text-xs text-slate-400">{emptyText}</div>
           ) : (
             results.map(({ person, match }, index) => {
               const active = index === activeIndex
@@ -279,7 +330,14 @@ export function PersonSelect({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(person.id)}
                 >
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 text-[11px] font-semibold text-blue-700 dark:bg-blue-900/60 dark:text-blue-200">
+                  <span
+                    className={cn(
+                      'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                      person.source === 'resource'
+                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-200'
+                        : 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-200',
+                    )}
+                  >
                     {person.name.slice(0, 1)}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -287,6 +345,18 @@ export function PersonSelect({
                       <span className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-100">
                         <Highlighted text={person.name} ranges={match.ranges.name} />
                       </span>
+                      {source === 'both' && (
+                        <span
+                          className={cn(
+                            'shrink-0 rounded px-1 py-0.5 text-[10px] font-medium',
+                            person.source === 'resource'
+                              ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
+                          )}
+                        >
+                          {PERSON_SOURCE_SHORT_LABELS[person.source]}
+                        </span>
+                      )}
                       {subtitle && (
                         <span className="truncate text-[11px] text-slate-400">
                           <Highlighted
@@ -306,29 +376,40 @@ export function PersonSelect({
                       </span>
                     )}
                   </span>
-                  {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />}
+                  {selected && (
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                  )}
                 </button>
               )
             })
           )}
-          {showCreateOption && (
-            <button
-              type="button"
-              role="option"
-              aria-selected={false}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-blue-600 transition-colors dark:text-blue-400',
-                activeIndex === results.length
-                  ? 'bg-blue-50 dark:bg-blue-950/50'
-                  : 'hover:bg-blue-50/70 dark:hover:bg-slate-800/70',
-              )}
-              onMouseEnter={() => setActiveIndex(results.length)}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => openCreateModal(keyword)}
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">新建人员“{keyword}”</span>
-            </button>
+          {createTargets.length > 0 && (
+            <div className="mt-1 border-t border-slate-100 pt-1 dark:border-slate-800">
+              {createTargets.map((target, targetIndex) => {
+                const optionIndex = results.length + targetIndex
+                const label = `${keyword ? `新建到${PERSON_SOURCE_LABELS[target]}“${keyword}”` : `新建到${PERSON_SOURCE_LABELS[target]}`}`
+                return (
+                  <button
+                    key={target}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-blue-600 transition-colors dark:text-blue-400',
+                      activeIndex === optionIndex
+                        ? 'bg-blue-50 dark:bg-blue-950/50'
+                        : 'hover:bg-blue-50/70 dark:hover:bg-slate-800/70',
+                    )}
+                    onMouseEnter={() => setActiveIndex(optionIndex)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => openCreateModal(target, keyword)}
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                )
+              })}
+            </div>
           )}
         </div>
         {results.length > 0 && !keyword && (
@@ -340,6 +421,8 @@ export function PersonSelect({
       document.body,
     )
   }
+
+  const plusLabel = source === 'both' ? '新建档案' : `新建到${PERSON_SOURCE_LABELS[source]}`
 
   return (
     <div className={cn('flex items-center gap-1.5', className)}>
@@ -376,7 +459,7 @@ export function PersonSelect({
             type="button"
             className="absolute top-1/2 right-1.5 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             title="清除"
-            aria-label="清除已选人员"
+            aria-label="清除已选档案"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onChange(null)}
           >
@@ -395,9 +478,9 @@ export function PersonSelect({
         <Button
           variant="secondary"
           size="icon"
-          title="新建人员"
-          aria-label="新建人员"
-          onClick={() => openCreateModal('')}
+          title={plusLabel}
+          aria-label={plusLabel}
+          onClick={handlePlusClick}
         >
           <Plus className="h-3.5 w-3.5" />
         </Button>
@@ -406,8 +489,8 @@ export function PersonSelect({
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="新建人员"
-        description="保存后自动加入全局人员管理；同名且单位/电话/邮箱相同的人会自动复用"
+        title={`新建到${PERSON_SOURCE_LABELS[createSource]}`}
+        description={`保存后自动加入${PERSON_SOURCE_LABELS[createSource]}；同名且单位/电话/邮箱相同的档案会自动复用`}
         size="sm"
         footer={
           <>
@@ -434,13 +517,22 @@ export function PersonSelect({
               />
             </Field>
             <Field label="岗位">
-              <Input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
+              <Input
+                value={form.title}
+                onChange={(event) => setForm({ ...form, title: event.target.value })}
+              />
             </Field>
             <Field label="电话">
-              <Input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+              <Input
+                value={form.phone}
+                onChange={(event) => setForm({ ...form, phone: event.target.value })}
+              />
             </Field>
             <Field label="邮箱">
-              <Input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
+              <Input
+                value={form.email}
+                onChange={(event) => setForm({ ...form, email: event.target.value })}
+              />
             </Field>
           </div>
         </div>

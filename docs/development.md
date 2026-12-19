@@ -15,16 +15,16 @@ pnpm dev
 
 ## 可用脚本
 
-| 命令 | 说明 |
-| --- | --- |
-| `pnpm dev` | 启动 Vite 开发服务器（含 `/api` 代理） |
-| `pnpm build` | `tsc --noEmit && vite build`，输出到 `dist/` |
-| `pnpm preview` | 本地预览生产构建 |
-| `pnpm typecheck` | TypeScript 类型检查 |
-| `pnpm lint` | ESLint 检查 |
-| `pnpm format` / `pnpm format:check` | Prettier 格式化 / 检查 |
-| `pnpm test` / `pnpm test:watch` | Vitest 单元测试（单次 / 监听） |
-| `pnpm deploy` | 构建并执行 `wrangler pages deploy dist --project-name focuspm` |
+| 命令                                | 说明                                                           |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `pnpm dev`                          | 启动 Vite 开发服务器（含 `/api` 代理）                         |
+| `pnpm build`                        | `tsc --noEmit && vite build`，输出到 `dist/`                   |
+| `pnpm preview`                      | 本地预览生产构建                                               |
+| `pnpm typecheck`                    | TypeScript 类型检查                                            |
+| `pnpm lint`                         | ESLint 检查                                                    |
+| `pnpm format` / `pnpm format:check` | Prettier 格式化 / 检查                                         |
+| `pnpm test` / `pnpm test:watch`     | Vitest 单元测试（单次 / 监听）                                 |
+| `pnpm deploy`                       | 构建并执行 `wrangler pages deploy dist --project-name focuspm` |
 
 > 环境变量：本地开发可在仓库根目录创建 `.env`（已被 `.gitignore` 忽略）设置 `ALLOWED_AI_HOSTS` / `ALLOWED_DAV_HOSTS`，参考 `.env.example`。请勿提交任何真实密钥或个人配置。
 
@@ -35,28 +35,29 @@ pnpm dev
 - **通用组件**：`src/components/ui` 为基础控件与反馈组件；`DataTable`、`MindMap`、`GanttChart`、`PersonSelect` 在 `src/components/` 下直接导入。
 - **数据访问**：页面只调用 `src/db/hooks.ts` 读取、`src/db/repo.ts` 写入，不直接写 Dexie 查询（备份、聚合、同步等底层模块除外）。
 - **数据变更事件**：所有写入最终调用 `emitDataChanged()` 派发 `focuspm:data-changed`，用于触发自动同步与跨组件刷新。
-- **命名一致性**：菜单、设置、文档、代码中同一功能只使用一个名字——工作台、项目中心、人员管理、资料管理（归档库 / 模板库）、系统管理、AI 助手、云同步。
+- **命名一致性**：菜单、设置、文档、代码中同一功能只使用一个名字——工作台、项目中心、资源中心、客户中心、资料中心（页内切换：归档库 / 模板库）、系统管理、AI 助手、云同步。
 - **不提交**：临时文件、构建产物（`dist/`）、个人配置（`.env` 等）已在 `.gitignore` 中排除。
 
 ## 测试
 
 测试位于 `tests/`，使用 Vitest + jsdom + `fake-indexeddb`（在 `tests/setup.ts` 中引入）：
 
-| 文件 | 覆盖内容 |
-| --- | --- |
-| `tests/crypto.test.ts` | 密钥派生与复用、加解密往返、错误口令、密文篡改、随机 IV |
-| `tests/merge.test.ts` | 记录级合并：远端 / 本地较新、时间戳相同、新增、软删除墓碑、无变化 |
-| `tests/aggregate.test.ts` | 工作台自动待办规则与排序、进度汇总（`linkId` / `parentId` / 多层 / 环保护）、树构建、后代收集、周日期 |
-| `tests/changeset.test.ts` | AI 变更集应用、部分勾选、非法操作、项目 / 人员级联删除与撤销 |
-| `tests/people.test.ts` | 人员去重复用与级联软删除 |
-| `tests/sync-engine.test.ts` | 同步引擎：跳过下载、ETag/版本记录、If-Match 快路径、412 冲突回退、能力探测 |
-| `tests/dav.test.ts` | WebDAV 客户端：目录探测、批量上传、条件写入（If-Match）与错误处理 |
-| `tests/dav-cors.test.ts` | 代理 API 的 CORS / Private Network Access 预检与来源限制 |
-| `tests/backup.test.ts` | 导出、清空（重写默认模板）、导入恢复、非法备份校验 |
-| `tests/mindmap-adapter.test.ts` | 思维导图适配层：虚拟根与向右展开、排序/标签/样式、扁平化、差异写回、折叠迁移、同步判断 |
-| `tests/person-search.test.ts` | 人员模糊搜索：多字段匹配、排序、高亮区间、拼音全拼/首字母按需加载与缓存 |
-| `tests/person-select.test.tsx` | PersonSelect：模糊筛选、键盘选择与回显、新建人员预填与自动选用 |
-| `tests/markdown.test.ts` | XSS 转义、安全链接协议、标题 / 列表 / 表格 / 代码块渲染 |
+| 文件                            | 覆盖内容                                                                                              |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `tests/crypto.test.ts`          | 密钥派生与复用、加解密往返、错误口令、密文篡改、随机 IV                                               |
+| `tests/merge.test.ts`           | 记录级合并：远端 / 本地较新、时间戳相同、新增、软删除墓碑、无变化                                     |
+| `tests/aggregate.test.ts`       | 工作台自动待办规则与排序、进度汇总（`linkId` / `parentId` / 多层 / 环保护）、树构建、后代收集、周日期 |
+| `tests/changeset.test.ts`       | AI 变更集应用、部分勾选、非法操作、项目 / 资源档案级联删除与撤销                                      |
+| `tests/people.test.ts`          | 资源中心 / 客户中心独立去重、跨中心独立档案与级联清理全部引用                                         |
+| `tests/sync-engine.test.ts`     | 同步引擎：跳过下载、ETag/版本记录、If-Match 快路径、412 冲突回退、能力探测                            |
+| `tests/dav.test.ts`             | WebDAV 客户端：目录探测、批量上传、条件写入（If-Match）与错误处理                                     |
+| `tests/dav-cors.test.ts`        | 代理 API 的 CORS / Private Network Access 预检与来源限制                                              |
+| `tests/backup.test.ts`          | 导出、清空（重写默认模板）、导入恢复、非法备份校验                                                    |
+| `tests/migration.test.ts`       | Dexie v2 升级：移除 people 表、旧人员引用清空与墓碑同步                                               |
+| `tests/mindmap-adapter.test.ts` | 思维导图适配层：虚拟根与向右展开、排序/标签/样式、扁平化、差异写回、折叠迁移、同步判断                |
+| `tests/person-search.test.ts`   | 人员模糊搜索：多字段匹配、排序、高亮区间、拼音全拼/首字母按需加载与缓存                               |
+| `tests/person-select.test.tsx`  | PersonSelect：资源 / 客户 / 两边三种来源筛选、来源标识、新建到对应中心与自动选用                      |
+| `tests/markdown.test.ts`        | XSS 转义、安全链接协议、标题 / 列表 / 表格 / 代码块渲染                                               |
 
 新增核心逻辑时请补充对应单元测试，确保 `pnpm test` 全部通过。
 

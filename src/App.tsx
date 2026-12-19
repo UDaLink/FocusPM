@@ -21,7 +21,9 @@ const IssuesPage = lazy(() => import('@/features/issues/IssuesPage'))
 const DeliverablesPage = lazy(() => import('@/features/deliverables/DeliverablesPage'))
 const ResourcesPage = lazy(() => import('@/features/resources/ResourcesPage'))
 const RetrospectivePage = lazy(() => import('@/features/retrospective/RetrospectivePage'))
-const PeoplePage = lazy(() => import('@/features/people/PeoplePage'))
+const ResourceCenterPage = lazy(() => import('@/features/resource-center/ResourceCenterPage'))
+const CustomerCenterPage = lazy(() => import('@/features/customer-center/CustomerCenterPage'))
+const MaterialsCenterPage = lazy(() => import('@/features/materials/MaterialsCenterPage'))
 const ArchivePage = lazy(() => import('@/features/archive/ArchivePage'))
 const TemplatesPage = lazy(() => import('@/features/templates/TemplatesPage'))
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
@@ -86,9 +88,13 @@ export default function App() {
             <Route path="resources" element={<ResourcesPage />} />
             <Route path="retrospective" element={<RetrospectivePage />} />
           </Route>
-          <Route path="people" element={<PeoplePage />} />
-          <Route path="archive" element={<ArchivePage />} />
-          <Route path="templates" element={<TemplatesPage />} />
+          <Route path="resources" element={<ResourceCenterPage />} />
+          <Route path="customers" element={<CustomerCenterPage />} />
+          <Route path="people" element={<Navigate to="/resources" replace />} />
+          <Route element={<MaterialsCenterPage />}>
+            <Route path="archive" element={<ArchivePage />} />
+            <Route path="templates" element={<TemplatesPage />} />
+          </Route>
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFound />} />
         </Route>

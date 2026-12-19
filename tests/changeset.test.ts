@@ -7,7 +7,9 @@ function changeSet(items: ChangeItem[], summary = '测试变更'): ChangeSet {
   return { id: `cs-${Math.random()}`, summary, status: 'pending', items }
 }
 
-function item(partial: Partial<ChangeItem> & Pick<ChangeItem, 'kind' | 'collection' | 'recordId'>): ChangeItem {
+function item(
+  partial: Partial<ChangeItem> & Pick<ChangeItem, 'kind' | 'collection' | 'recordId'>,
+): ChangeItem {
   return {
     id: `item-${Math.random()}`,
     label: partial.recordId,
@@ -64,29 +66,59 @@ describe('AI 变更集：应用与撤销', () => {
 
   it('未勾选的变更项不会写入', async () => {
     const set = changeSet([
-      item({ kind: 'create', collection: 'people', recordId: 'pe1', after: { name: '张三' }, selected: true }),
-      item({ kind: 'create', collection: 'people', recordId: 'pe2', after: { name: '李四' }, selected: false }),
+      item({
+        kind: 'create',
+        collection: 'resources',
+        recordId: 'pe1',
+        after: { name: '张三' },
+        selected: true,
+      }),
+      item({
+        kind: 'create',
+        collection: 'resources',
+        recordId: 'pe2',
+        after: { name: '李四' },
+        selected: false,
+      }),
     ])
     const log = await applyChangeSet(set)
     expect(log.changes).toHaveLength(1)
-    expect(await db.people.get('pe1')).toBeDefined()
-    expect(await db.people.get('pe2')).toBeUndefined()
+    expect(await db.resources.get('pe1')).toBeDefined()
+    expect(await db.resources.get('pe2')).toBeUndefined()
   })
 
   it('拒绝空选择与修改不存在的记录', async () => {
     await expect(
-      applyChangeSet(changeSet([item({ kind: 'create', collection: 'people', recordId: 'x', selected: false })])),
+      applyChangeSet(
+        changeSet([
+          item({ kind: 'create', collection: 'resources', recordId: 'x', selected: false }),
+        ]),
+      ),
     ).rejects.toThrow('没有选中任何变更项')
     await expect(
       applyChangeSet(
-        changeSet([item({ kind: 'update', collection: 'people', recordId: 'missing', after: { name: 'x' } })]),
+        changeSet([
+          item({
+            kind: 'update',
+            collection: 'resources',
+            recordId: 'missing',
+            after: { name: 'x' },
+          }),
+        ]),
       ),
     ).rejects.toThrow('待修改的记录不存在')
   })
 
   it('撤销修改时同时还原被级联影响的记录', async () => {
     const log = await applyChangeSet(
-      changeSet([item({ kind: 'create', collection: 'projects', recordId: 'p1', after: { ...projectAfter } })]),
+      changeSet([
+        item({
+          kind: 'create',
+          collection: 'projects',
+          recordId: 'p1',
+          after: { ...projectAfter },
+        }),
+      ]),
     )
     const ts = Date.now()
     await db.scopeNodes.put({
@@ -109,7 +141,11 @@ describe('AI 变更集：应用与撤销', () => {
     )
     expect((await db.projects.get('p1'))?.deleted).toBe(true)
     expect((await db.scopeNodes.get('sn1'))?.deleted).toBe(true)
-    expect(deleteLog.changes.some((change) => change.collection === 'scopeNodes' && change.kind === 'update')).toBe(true)
+    expect(
+      deleteLog.changes.some(
+        (change) => change.collection === 'scopeNodes' && change.kind === 'update',
+      ),
+    ).toBe(true)
 
     await undoOperationLog(deleteLog.id)
     expect((await db.projects.get('p1'))?.deleted).toBe(false)
@@ -117,12 +153,12 @@ describe('AI 变更集：应用与撤销', () => {
     void log
   })
 
-  it('删除人员时级联移除团队成员与相关方引用，撤销可恢复', async () => {
+  it('删除资源档案时级联清理团队成员、负责人与会议引用，撤销可恢复', async () => {
     const ts = Date.now()
-    await db.people.put({
+    await db.resources.put({
       id: 'pe1',
       name: '王五',
-      organization: '甲方',
+      organization: '乙方',
       title: '',
       phone: '',
       email: '',
@@ -142,27 +178,52 @@ describe('AI 变更集：应用与撤销', () => {
       updatedAt: ts,
       deleted: false,
     })
-    await db.stakeholders.put({
-      id: 'sh1',
+    await db.scopeNodes.put({
+      id: 'sn1',
       projectId: 'p1',
-      personId: 'pe1',
-      identity: 'client',
-      matters: '',
-      notes: '',
+      parentId: null,
+      order: 0,
+      name: '范围项',
+      description: '',
+      priority: 'medium',
+      status: 'todo',
+      ownerId: 'pe1',
+      deliverableId: null,
+      createdAt: ts,
+      updatedAt: ts,
+      deleted: false,
+    })
+    await db.meetings.put({
+      id: 'mt1',
+      projectId: 'p1',
+      title: '周会',
+      date: '2026-01-01T09:00',
+      attendeeIds: ['pe1'],
+      minutes: '',
+      actionItems: [
+        { id: 'a1', content: '跟进', ownerId: 'pe1', dueDate: '', status: 'todo', note: '' },
+      ],
       createdAt: ts,
       updatedAt: ts,
       deleted: false,
     })
     const log = await applyChangeSet(
-      changeSet([item({ kind: 'delete', collection: 'people', recordId: 'pe1' })]),
+      changeSet([item({ kind: 'delete', collection: 'resources', recordId: 'pe1' })]),
     )
-    expect((await db.people.get('pe1'))?.deleted).toBe(true)
+    expect((await db.resources.get('pe1'))?.deleted).toBe(true)
     expect((await db.teamMembers.get('tm1'))?.deleted).toBe(true)
-    expect((await db.stakeholders.get('sh1'))?.deleted).toBe(true)
+    expect((await db.scopeNodes.get('sn1'))?.ownerId).toBeNull()
+    expect((await db.meetings.get('mt1'))?.attendeeIds).toEqual([])
+    expect((await db.meetings.get('mt1'))?.actionItems[0]?.ownerId).toBeNull()
+    expect(
+      log.changes.some((change) => change.collection === 'scopeNodes' && change.kind === 'update'),
+    ).toBe(true)
 
     await undoOperationLog(log.id)
-    expect((await db.people.get('pe1'))?.deleted).toBe(false)
+    expect((await db.resources.get('pe1'))?.deleted).toBe(false)
     expect((await db.teamMembers.get('tm1'))?.deleted).toBe(false)
-    expect((await db.stakeholders.get('sh1'))?.deleted).toBe(false)
+    expect((await db.scopeNodes.get('sn1'))?.ownerId).toBe('pe1')
+    expect((await db.meetings.get('mt1'))?.attendeeIds).toEqual(['pe1'])
+    expect((await db.meetings.get('mt1'))?.actionItems[0]?.ownerId).toBe('pe1')
   })
 })

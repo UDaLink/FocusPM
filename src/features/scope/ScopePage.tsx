@@ -1,15 +1,7 @@
-import {
-  useMemo,
-  useRef,
-  useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { CornerDownRight,
-  ListTree,
-  Network,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { CornerDownRight, ListTree, Network, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -30,9 +22,15 @@ import MindMap, {
   type MindFlatNode,
   type MindMapItem,
 } from '@/components/MindMap'
-import { useLiveRecords, useProject } from '@/db/hooks'
+import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds } from '@/db/aggregate'
-import { bulkDeleteRecords, bulkUpdateRecords, createRecord, deleteRecord, updateRecord } from '@/db/repo'
+import {
+  bulkDeleteRecords,
+  bulkUpdateRecords,
+  createRecord,
+  deleteRecord,
+  updateRecord,
+} from '@/db/repo'
 import { PRIORITY_OPTIONS, SCOPE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import type { Priority, ScopeNode, ScopeStatus } from '@/types/models'
 
@@ -67,7 +65,7 @@ export default function ScopePage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const project = useProject(projectId)
   const nodes = useLiveRecords('scopeNodes', projectId)
-  const people = useLiveRecords('people')
+  const people = usePersonDirectory()
   const deliverables = useLiveRecords('deliverables', projectId)
 
   const [view, setView] = useState<'mindmap' | 'table'>('mindmap')
@@ -81,12 +79,12 @@ export default function ScopePage() {
 
   const personName = useMemo(() => {
     const map = new Map(people.map((person) => [person.id, person.name]))
-    return (id: string | null) => (id ? map.get(id) ?? '—' : '')
+    return (id: string | null) => (id ? (map.get(id) ?? '—') : '')
   }, [people])
 
   const deliverableName = useMemo(() => {
     const map = new Map(deliverables.map((item) => [item.id, item.name]))
-    return (id: string | null) => (id ? map.get(id) ?? '' : '')
+    return (id: string | null) => (id ? (map.get(id) ?? '') : '')
   }, [deliverables])
 
   const flatRows = useMemo<FlatRow[]>(() => {
@@ -245,8 +243,12 @@ export default function ScopePage() {
       width: 'minmax(200px,1.8fr)',
       render: ({ node, depth }) => (
         <div className="flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
-          {depth > 0 && <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />}
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{node.name}</span>
+          {depth > 0 && (
+            <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />
+          )}
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+            {node.name}
+          </span>
         </div>
       ),
     },
@@ -254,7 +256,9 @@ export default function ScopePage() {
       key: 'description',
       header: '说明',
       width: 'minmax(160px,1.4fr)',
-      render: ({ node }) => <span className="truncate text-slate-500">{node.description || '—'}</span>,
+      render: ({ node }) => (
+        <span className="truncate text-slate-500">{node.description || '—'}</span>
+      ),
     },
     {
       key: 'owner',
@@ -267,7 +271,9 @@ export default function ScopePage() {
       header: '优先级',
       width: 76,
       render: ({ node }) => (
-        <Badge tone={optionTone(PRIORITY_OPTIONS, node.priority)}>{optionLabel(PRIORITY_OPTIONS, node.priority)}</Badge>
+        <Badge tone={optionTone(PRIORITY_OPTIONS, node.priority)}>
+          {optionLabel(PRIORITY_OPTIONS, node.priority)}
+        </Badge>
       ),
     },
     {
@@ -292,14 +298,35 @@ export default function ScopePage() {
       width: 112,
       align: 'right',
       render: ({ node }) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="添加子项" aria-label="添加子项" onClick={() => openCreate(node.id)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="添加子项"
+            aria-label="添加子项"
+            onClick={() => openCreate(node.id)}
+          >
             <Plus className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(node)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(node)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(node)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(node)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -308,14 +335,20 @@ export default function ScopePage() {
   ]
 
   const deleteCount = deleting ? collectDescendantIds(nodes, deleting.id).size : 0
-  const deliverableMap = useMemo(() => new Map(deliverables.map((item) => [item.id, item.name])), [deliverables])
+  const deliverableMap = useMemo(
+    () => new Map(deliverables.map((item) => [item.id, item.name])),
+    [deliverables],
+  )
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">范围管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">用同一棵 WBS 树界定项目「做什么、不做什么」，思维导图与表格随时切换；思维导图中双击改名、拖拽调整层级，悬停节点点击「+」添加子项</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            用同一棵 WBS
+            树界定项目「做什么、不做什么」，思维导图与表格随时切换；思维导图中双击改名、拖拽调整层级，悬停节点点击「+」添加子项
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
@@ -468,7 +501,9 @@ export default function ScopePage() {
             <Field label="状态">
               <Select
                 value={form.status}
-                onChange={(event) => setForm({ ...form, status: event.target.value as ScopeStatus })}
+                onChange={(event) =>
+                  setForm({ ...form, status: event.target.value as ScopeStatus })
+                }
               >
                 {SCOPE_STATUS_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -481,13 +516,16 @@ export default function ScopePage() {
               <PersonSelect
                 value={form.ownerId}
                 onChange={(ownerId) => setForm({ ...form, ownerId })}
+                source="both"
                 allowCreate
               />
             </Field>
             <Field label="关联交付物">
               <Select
                 value={form.deliverableId ?? ''}
-                onChange={(event) => setForm({ ...form, deliverableId: event.target.value || null })}
+                onChange={(event) =>
+                  setForm({ ...form, deliverableId: event.target.value || null })
+                }
               >
                 <option value="">不关联</option>
                 {deliverables.map((item) => (

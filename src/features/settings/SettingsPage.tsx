@@ -30,7 +30,13 @@ import {
 } from '@/components/ui'
 import { useSettings } from '@/db/hooks'
 import { saveLocalSettings } from '@/db/repo'
-import { clearAllData, exportBackup, importBackup, isValidBackup, type BackupFile } from '@/db/backup'
+import {
+  clearAllData,
+  exportBackup,
+  importBackup,
+  isValidBackup,
+  type BackupFile,
+} from '@/db/backup'
 import { DavClient } from '@/sync/dav'
 import { useSyncStore } from '@/stores/sync'
 import { fmtDateTime } from '@/lib/utils'
@@ -63,7 +69,9 @@ export default function SettingsPage() {
 
   const [syncSaving, setSyncSaving] = useState(false)
   const [syncTesting, setSyncTesting] = useState(false)
-  const [syncTestResult, setSyncTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [syncTestResult, setSyncTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  )
 
   const [passphrase, setPassphrase] = useState('')
   const [rememberOnUnlock, setRememberOnUnlock] = useState(true)
@@ -334,7 +342,9 @@ export default function SettingsPage() {
 
   const counts = lastSummary
     ? `上传变更 ${lastSummary.uploadedRecords} 条，下载变更 ${lastSummary.downloadedRecords} 条，文件上传 ${lastSummary.uploadedFiles} / 下载 ${lastSummary.downloadedFiles}，耗时 ${(lastSummary.durationMs / 1000).toFixed(1)}s${
-        lastSummary.skippedCollections > 0 ? `（跳过 ${lastSummary.skippedCollections} 个未变化集合）` : ''
+        lastSummary.skippedCollections > 0
+          ? `（跳过 ${lastSummary.skippedCollections} 个未变化集合）`
+          : ''
       }${lastSummary.accelerated ? ' · 本机服务加速' : ''}`
     : ''
 
@@ -357,13 +367,21 @@ export default function SettingsPage() {
       {tab === 'ai' && (
         <Card className="p-4">
           <div className="mb-4">
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">AI 模型配置</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              AI 模型配置
+            </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              采用 OpenAI 兼容协议，自备 API Key。支持 DeepSeek、阿里云百炼、火山方舟、Kimi、OpenAI、OpenRouter 等；Key 仅保存在本机浏览器，请求经部署的 Serverless 代理转发，不经过第三方服务器存储。
+              采用 OpenAI 兼容协议，自备 API Key。支持
+              DeepSeek、阿里云百炼、火山方舟、Kimi、OpenAI、OpenRouter 等；Key
+              仅保存在本机浏览器，请求经部署的 Serverless 代理转发，不经过第三方服务器存储。
             </p>
           </div>
           <div className="space-y-3">
-            <Field label="Base URL" required hint="例如 DeepSeek：https://api.deepseek.com/v1；可点击「连接测试」前先保存配置">
+            <Field
+              label="Base URL"
+              required
+              hint="例如 DeepSeek：https://api.deepseek.com/v1；可点击「连接测试」前先保存配置"
+            >
               <Input
                 value={aiForm.baseUrl}
                 onChange={(event) => setAiForm({ ...aiForm, baseUrl: event.target.value })}
@@ -431,7 +449,11 @@ export default function SettingsPage() {
                 {aiSaving ? '保存中…' : '保存配置'}
               </Button>
               <Button variant="secondary" disabled={aiTesting} onClick={() => void handleTestAi()}>
-                {aiTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                {aiTesting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
                 {aiTesting ? '测试中…' : '连接测试'}
               </Button>
             </div>
@@ -448,11 +470,19 @@ export default function SettingsPage() {
                 WebDAV 云同步（坚果云）
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                数据经端到端加密后存入你的 WebDAV 目录 <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">FocusPM/</code>，云端只保存密文；同步口令与 WebDAV 凭证只保存在本机。坚果云 WebDAV 不支持浏览器跨域访问，由 Serverless 代理转发；在运行了 FocusPM 本机服务（127.0.0.1:8788）的电脑上，线上版会自动改走本机服务直连坚果云以加速同步。
+                数据经端到端加密后存入你的 WebDAV 目录{' '}
+                <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">FocusPM/</code>
+                ，云端只保存密文；同步口令与 WebDAV 凭证只保存在本机。坚果云 WebDAV
+                不支持浏览器跨域访问，由 Serverless 代理转发；在运行了 FocusPM
+                本机服务（127.0.0.1:8788）的电脑上，线上版会自动改走本机服务直连坚果云以加速同步。
               </p>
             </div>
             <div className="space-y-3">
-              <Field label="WebDAV 地址" required hint="坚果云默认：https://dav.jianguoyun.com/dav/">
+              <Field
+                label="WebDAV 地址"
+                required
+                hint="坚果云默认：https://dav.jianguoyun.com/dav/"
+              >
                 <Input
                   value={syncForm.davUrl}
                   onChange={(event) => setSyncForm({ ...syncForm, davUrl: event.target.value })}
@@ -468,12 +498,18 @@ export default function SettingsPage() {
                     placeholder="name@example.com"
                   />
                 </Field>
-                <Field label="WebDAV 应用密码" required hint="在坚果云「账户信息 → 安全选项 → 第三方应用管理」中生成，不是登录密码">
+                <Field
+                  label="WebDAV 应用密码"
+                  required
+                  hint="在坚果云「账户信息 → 安全选项 → 第三方应用管理」中生成，不是登录密码"
+                >
                   <div className="flex items-center gap-1.5">
                     <Input
                       type={showDavPassword ? 'text' : 'password'}
                       value={syncForm.appPassword}
-                      onChange={(event) => setSyncForm({ ...syncForm, appPassword: event.target.value })}
+                      onChange={(event) =>
+                        setSyncForm({ ...syncForm, appPassword: event.target.value })
+                      }
                       autoComplete="off"
                       className="font-mono"
                     />
@@ -484,7 +520,11 @@ export default function SettingsPage() {
                       aria-label={showDavPassword ? '隐藏应用密码' : '显示应用密码'}
                       onClick={() => setShowDavPassword((value) => !value)}
                     >
-                      {showDavPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      {showDavPassword ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
                     </Button>
                   </div>
                 </Field>
@@ -526,12 +566,24 @@ export default function SettingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button variant="primary" disabled={syncSaving} onClick={() => void handleSaveSync()}>
+                <Button
+                  variant="primary"
+                  disabled={syncSaving}
+                  onClick={() => void handleSaveSync()}
+                >
                   <Save className="h-3.5 w-3.5" />
                   {syncSaving ? '保存中…' : '保存配置'}
                 </Button>
-                <Button variant="secondary" disabled={syncTesting} onClick={() => void handleTestSync()}>
-                  {syncTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                <Button
+                  variant="secondary"
+                  disabled={syncTesting}
+                  onClick={() => void handleTestSync()}
+                >
+                  {syncTesting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
                   {syncTesting ? '测试中…' : '测试连接'}
                 </Button>
               </div>
@@ -554,7 +606,8 @@ export default function SettingsPage() {
             {!syncKey || !syncMeta ? (
               <div className="space-y-3">
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  同步口令用于派生全库加密密钥（PBKDF2-SHA256，31 万次迭代）。首次在新设备使用时输入同一口令即可拉取并解密云端数据；口令不会上传，遗失无法找回。
+                  同步口令用于派生全库加密密钥（PBKDF2-SHA256，31
+                  万次迭代）。首次在新设备使用时输入同一口令即可拉取并解密云端数据；口令不会上传，遗失无法找回。
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <Input
@@ -568,8 +621,16 @@ export default function SettingsPage() {
                     }}
                     className="sm:flex-1"
                   />
-                  <Button variant="primary" disabled={unlocking} onClick={() => void handleUnlockAndSync()}>
-                    {unlocking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                  <Button
+                    variant="primary"
+                    disabled={unlocking}
+                    onClick={() => void handleUnlockAndSync()}
+                  >
+                    {unlocking ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
                     {unlocking ? '验证中…' : '解锁并同步'}
                   </Button>
                 </div>
@@ -588,7 +649,9 @@ export default function SettingsPage() {
                 <div className="grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-2 dark:text-slate-300">
                   <p>
                     上次同步时间：
-                    <span className="font-medium">{lastSyncAt ? fmtDateTime(lastSyncAt) : '尚未同步'}</span>
+                    <span className="font-medium">
+                      {lastSyncAt ? fmtDateTime(lastSyncAt) : '尚未同步'}
+                    </span>
                   </p>
                   <p>
                     同步状态：
@@ -600,14 +663,14 @@ export default function SettingsPage() {
                           : '已解锁'}
                     </span>
                   </p>
-                  {counts && (
-                    <p className="sm:col-span-2">
-                      上次结果：{counts}
-                    </p>
-                  )}
+                  {counts && <p className="sm:col-span-2">上次结果：{counts}</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="primary" disabled={syncing || syncStatus === 'syncing'} onClick={() => void handleSyncNow()}>
+                  <Button
+                    variant="primary"
+                    disabled={syncing || syncStatus === 'syncing'}
+                    onClick={() => void handleSyncNow()}
+                  >
                     {syncing || syncStatus === 'syncing' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
@@ -635,14 +698,17 @@ export default function SettingsPage() {
             本地数据管理
           </h2>
           <p className="mt-1 mb-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            所有业务数据默认保存在本机浏览器 IndexedDB 中。可随时导出明文 JSON 备份（不包含 AI / WebDAV 配置与归档文件原件），或在其他设备导入恢复。
+            所有业务数据默认保存在本机浏览器 IndexedDB 中。可随时导出明文 JSON 备份（不包含 AI /
+            WebDAV 配置与归档文件原件），或在其他设备导入恢复。
           </p>
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
               <div>
                 <p className="text-sm font-medium text-slate-800 dark:text-slate-100">导出备份</p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">导出全部项目、任务、人员、对话等业务数据的明文 JSON 文件</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  导出全部项目、任务、资源档案、客户档案、对话等业务数据的明文 JSON 文件
+                </p>
               </div>
               <Button variant="secondary" disabled={dataBusy} onClick={() => void handleExport()}>
                 <Download className="h-3.5 w-3.5" />
@@ -653,7 +719,9 @@ export default function SettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
               <div>
                 <p className="text-sm font-medium text-slate-800 dark:text-slate-100">导入备份</p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">从 FocusPM 导出的 JSON 文件恢复；导入会覆盖当前全部业务数据</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  从 FocusPM 导出的 JSON 文件恢复；导入会覆盖当前全部业务数据
+                </p>
               </div>
               <input
                 ref={importInputRef}
@@ -662,7 +730,11 @@ export default function SettingsPage() {
                 className="hidden"
                 onChange={(event) => void handlePickImport(event.target.files)}
               />
-              <Button variant="secondary" disabled={dataBusy} onClick={() => importInputRef.current?.click()}>
+              <Button
+                variant="secondary"
+                disabled={dataBusy}
+                onClick={() => importInputRef.current?.click()}
+              >
                 <Upload className="h-3.5 w-3.5" />
                 选择备份文件
               </Button>
@@ -672,7 +744,8 @@ export default function SettingsPage() {
               <div>
                 <p className="text-sm font-medium text-red-700 dark:text-red-300">清空本地数据</p>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  删除本机全部项目、人员、资料与对话记录并恢复默认模板；不会删除云端同步数据，也不会清除 AI 与 WebDAV 配置
+                  删除本机全部项目、资源档案、客户档案、资料与对话记录并恢复默认模板；不会删除云端同步数据，也不会清除
+                  AI 与 WebDAV 配置
                 </p>
               </div>
               <Button variant="danger" disabled={dataBusy} onClick={() => setClearOpen(true)}>
@@ -691,7 +764,9 @@ export default function SettingsPage() {
               <Palette className="h-4 w-4 text-blue-600" />
               外观
             </h2>
-            <p className="mt-1 mb-3 text-xs text-slate-500 dark:text-slate-400">选择界面主题，主色为经典蓝 #2563EB</p>
+            <p className="mt-1 mb-3 text-xs text-slate-500 dark:text-slate-400">
+              选择界面主题，主色为经典蓝 #2563EB
+            </p>
             <SegmentedControl
               value={settings?.theme ?? 'system'}
               onChange={(value) => void handleTheme(value)}
@@ -704,7 +779,9 @@ export default function SettingsPage() {
           </Card>
 
           <Card className="p-4">
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">关于 FocusPM</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              关于 FocusPM
+            </h2>
             <div className="mt-3 space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               <p>
                 <span className="text-slate-400">版本：</span>
@@ -712,7 +789,8 @@ export default function SettingsPage() {
               </p>
               <p>
                 <span className="text-slate-400">定位：</span>
-                面向个人项目经理的本地优先（Local-first）项目管理工作台，支持 PWA 安装、离线使用与端到端加密的 WebDAV 跨设备同步。
+                面向个人项目经理的本地优先（Local-first）项目管理工作台，支持 PWA
+                安装、离线使用与端到端加密的 WebDAV 跨设备同步。
               </p>
               <p>
                 <span className="text-slate-400">开源协议：</span>
@@ -751,7 +829,7 @@ export default function SettingsPage() {
       <ConfirmDialog
         open={clearOpen}
         title="清空本地数据"
-        description="此操作不可恢复：本机全部项目、任务、人员、归档资料与对话记录都会被删除（云端已同步的数据不受影响）。确定清空吗？"
+        description="此操作不可恢复：本机全部项目、任务、资源档案、客户档案、归档资料与对话记录都会被删除（云端已同步的数据不受影响）。确定清空吗？"
         confirmText={dataBusy ? '清空中…' : '确认清空'}
         danger
         onClose={() => setClearOpen(false)}

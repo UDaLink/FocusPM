@@ -1,12 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Pencil,
-  Plus,
-  Trash2,
-  UserRound } from 'lucide-react'
+import { Pencil, Plus, Trash2, UserRound } from 'lucide-react'
 import {
   Button,
   ConfirmDialog,
@@ -26,13 +21,21 @@ import type { TeamMember } from '@/types/models'
 export default function TeamPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const members = useLiveRecords('teamMembers', projectId)
-  const people = useLiveRecords('people')
-  const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
+  const resources = useLiveRecords('resources')
+  const personMap = useMemo(
+    () => new Map(resources.map((person) => [person.id, person])),
+    [resources],
+  )
 
   const [search, setSearch] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<TeamMember | null>(null)
-  const [form, setForm] = useState({ personId: null as string | null, role: '', duty: '', note: '' })
+  const [form, setForm] = useState({
+    personId: null as string | null,
+    role: '',
+    duty: '',
+    note: '',
+  })
   const [deleting, setDeleting] = useState<TeamMember | null>(null)
 
   const filtered = useMemo(() => {
@@ -61,7 +64,7 @@ export default function TeamPage() {
   const handleSave = async () => {
     const personId = form.personId
     if (!personId) {
-      toast.error('请选择或新建一名人员')
+      toast.error('请选择或新建资源档案')
       return
     }
     if (editing) {
@@ -69,7 +72,7 @@ export default function TeamPage() {
       toast.success('团队成员已更新')
     } else {
       await createRecord('teamMembers', { ...form, personId, projectId })
-      toast.success('团队成员已添加，人员已同步到全局人员管理')
+      toast.success('团队成员已添加，档案已同步到资源中心')
     }
     setModalOpen(false)
   }
@@ -82,7 +85,7 @@ export default function TeamPage() {
       sortValue: (row) => personMap.get(row.personId)?.name ?? '',
       render: (row) => (
         <span className="font-medium text-slate-800 dark:text-slate-100">
-          {personMap.get(row.personId)?.name ?? '（人员已删除）'}
+          {personMap.get(row.personId)?.name ?? '（资源档案已删除）'}
         </span>
       ),
     },
@@ -92,11 +95,23 @@ export default function TeamPage() {
       width: 180,
       render: (row) => {
         const person = personMap.get(row.personId)
-        return person ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}` : '—'
+        return person
+          ? `${person.organization || '—'}${person.title ? ` · ${person.title}` : ''}`
+          : '—'
       },
     },
-    { key: 'role', header: '角色', width: 120, sortValue: (row) => row.role, render: (row) => row.role || '—' },
-    { key: 'duty', header: '分工', render: (row) => <span className="truncate">{row.duty || '—'}</span> },
+    {
+      key: 'role',
+      header: '角色',
+      width: 120,
+      sortValue: (row) => row.role,
+      render: (row) => row.role || '—',
+    },
+    {
+      key: 'duty',
+      header: '分工',
+      render: (row) => <span className="truncate">{row.duty || '—'}</span>,
+    },
     {
       key: 'phone',
       header: '联系方式',
@@ -109,11 +124,26 @@ export default function TeamPage() {
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="移除" aria-label="移除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="移除"
+            aria-label="移除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -126,10 +156,17 @@ export default function TeamPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">团队管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">记录本项目的实施团队成员（人员档案来自全局人员库，可在此直接新建）</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            记录本项目的实施团队成员（档案来自资源中心，可在此直接新建）
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索成员…" className="w-48" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索成员…"
+            className="w-48"
+          />
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-3.5 w-3.5" />
             添加成员
@@ -174,10 +211,11 @@ export default function TeamPage() {
         }
       >
         <div className="space-y-3">
-          <Field label="人员" required hint="从全局人员库选择，或点击右侧 + 新建（自动去重）">
+          <Field label="资源档案" required hint="从资源中心选择，或点击右侧 + 新建（自动去重）">
             <PersonSelect
               value={form.personId}
               onChange={(personId) => setForm({ ...form, personId })}
+              source="resource"
               allowCreate
             />
           </Field>
@@ -198,7 +236,11 @@ export default function TeamPage() {
             </Field>
           </div>
           <Field label="备注">
-            <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
+            <Textarea
+              rows={2}
+              value={form.note}
+              onChange={(event) => setForm({ ...form, note: event.target.value })}
+            />
           </Field>
         </div>
       </Modal>
@@ -206,7 +248,7 @@ export default function TeamPage() {
       <ConfirmDialog
         open={Boolean(deleting)}
         title="移除团队成员"
-        description="从本项目的团队管理中移除该成员（不会删除全局人员档案），是否继续？"
+        description="从本项目的团队管理中移除该成员（不会删除资源中心档案），是否继续？"
         confirmText="移除"
         danger
         onClose={() => setDeleting(null)}

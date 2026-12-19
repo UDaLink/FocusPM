@@ -1,12 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { CircleAlert,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -21,7 +16,7 @@ import {
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
 import { PersonSelect } from '@/components/PersonSelect'
-import { useLiveRecords } from '@/db/hooks'
+import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
 import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
 import { ISSUE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
 import { fmtDate } from '@/lib/utils'
@@ -38,7 +33,7 @@ const EMPTY = {
 export default function IssuesPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const issues = useLiveRecords('issues', projectId)
-  const people = useLiveRecords('people')
+  const people = usePersonDirectory()
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
 
   const [search, setSearch] = useState('')
@@ -100,13 +95,15 @@ export default function IssuesPage() {
       header: '问题描述',
       width: 'minmax(200px,1.6fr)',
       sortValue: (row) => row.description,
-      render: (row) => <span className="font-medium text-slate-800 dark:text-slate-100">{row.description}</span>,
+      render: (row) => (
+        <span className="font-medium text-slate-800 dark:text-slate-100">{row.description}</span>
+      ),
     },
     {
       key: 'owner',
       header: '责任人',
       width: 100,
-      render: (row) => (row.ownerId ? personMap.get(row.ownerId)?.name ?? '—' : '—'),
+      render: (row) => (row.ownerId ? (personMap.get(row.ownerId)?.name ?? '—') : '—'),
     },
     {
       key: 'dueDate',
@@ -127,7 +124,9 @@ export default function IssuesPage() {
       width: 90,
       sortValue: (row) => row.status,
       render: (row) => (
-        <Badge tone={optionTone(ISSUE_STATUS_OPTIONS, row.status)}>{optionLabel(ISSUE_STATUS_OPTIONS, row.status)}</Badge>
+        <Badge tone={optionTone(ISSUE_STATUS_OPTIONS, row.status)}>
+          {optionLabel(ISSUE_STATUS_OPTIONS, row.status)}
+        </Badge>
       ),
     },
     {
@@ -136,11 +135,26 @@ export default function IssuesPage() {
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -153,10 +167,17 @@ export default function IssuesPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">问题管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">跟踪已经发生的问题、责任人与闭环进展；待处理 / 处理中的问题会自动进入工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            跟踪已经发生的问题、责任人与闭环进展；待处理 / 处理中的问题会自动进入工作台
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索问题…" className="w-44" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索问题…"
+            className="w-44"
+          />
           <Select
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value as 'all' | IssueStatus)}
@@ -224,7 +245,12 @@ export default function IssuesPage() {
           </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="责任人">
-              <PersonSelect value={form.ownerId} onChange={(ownerId) => setForm({ ...form, ownerId })} allowCreate />
+              <PersonSelect
+                value={form.ownerId}
+                onChange={(ownerId) => setForm({ ...form, ownerId })}
+                source="both"
+                allowCreate
+              />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="截止时间">
@@ -237,7 +263,9 @@ export default function IssuesPage() {
               <Field label="状态">
                 <Select
                   value={form.status}
-                  onChange={(event) => setForm({ ...form, status: event.target.value as IssueStatus })}
+                  onChange={(event) =>
+                    setForm({ ...form, status: event.target.value as IssueStatus })
+                  }
                 >
                   {ISSUE_STATUS_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>

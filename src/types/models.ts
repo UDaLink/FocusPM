@@ -143,7 +143,7 @@ export interface Retrospective extends SyncRecord {
   reusable: string
 }
 
-export interface Person extends SyncRecord {
+export interface PersonProfile extends SyncRecord {
   name: string
   organization: string
   title: string
@@ -151,6 +151,9 @@ export interface Person extends SyncRecord {
   email: string
   note: string
 }
+
+/** 资源中心 / 客户中心：两个独立档案库，同一个人两边都有时各存一条 */
+export type PersonSource = 'resource' | 'customer'
 
 export interface ArchiveItem extends SyncRecord {
   projectId: string | null
@@ -318,7 +321,8 @@ export const SYNC_COLLECTIONS = [
   'deliverables',
   'projectResources',
   'retrospectives',
-  'people',
+  'resources',
+  'customers',
   'archiveItems',
   'templates',
   'personalTodos',
@@ -341,7 +345,8 @@ export const COLLECTION_LABELS: Record<SyncCollection, string> = {
   deliverables: '交付物',
   projectResources: '项目资料',
   retrospectives: '项目复盘',
-  people: '人员',
+  resources: '资源档案',
+  customers: '客户档案',
   archiveItems: '归档资料',
   templates: '模板',
   personalTodos: '个人待办',
@@ -363,7 +368,8 @@ export const COLLECTION_ENTITY_LABELS: Record<SyncCollection, string> = {
   deliverables: '交付物',
   projectResources: '项目资料',
   retrospectives: '项目复盘',
-  people: '人员',
+  resources: '资源档案',
+  customers: '客户档案',
   archiveItems: '归档资料',
   templates: '模板',
   personalTodos: '个人待办',

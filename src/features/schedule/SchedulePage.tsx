@@ -1,7 +1,4 @@
-import {
-  useMemo,
-  useRef,
-  useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
@@ -13,7 +10,7 @@ import {
   Pencil,
   Plus,
   Trash2,
-  } from 'lucide-react'
+} from 'lucide-react'
 import {
   Badge,
   Button,
@@ -36,10 +33,21 @@ import MindMap, {
   type MindNodeChange,
 } from '@/components/MindMap'
 import { GanttChart } from '@/components/GanttChart'
-import { useLiveRecords, useProject } from '@/db/hooks'
+import { useLiveRecords, usePersonDirectory, useProject } from '@/db/hooks'
 import { buildTree, collectDescendantIds, computeScheduleProgress } from '@/db/aggregate'
-import { bulkDeleteRecords, bulkUpdateRecords, createRecord, deleteRecord, updateRecord } from '@/db/repo'
-import { PLAN_TYPE_OPTIONS, SCHEDULE_STATUS_OPTIONS, optionLabel, optionTone } from '@/lib/constants'
+import {
+  bulkDeleteRecords,
+  bulkUpdateRecords,
+  createRecord,
+  deleteRecord,
+  updateRecord,
+} from '@/db/repo'
+import {
+  PLAN_TYPE_OPTIONS,
+  SCHEDULE_STATUS_OPTIONS,
+  optionLabel,
+  optionTone,
+} from '@/lib/constants'
 import { fmtMonthDay, todayISO } from '@/lib/utils'
 import type { PlanType, ScheduleItem, ScheduleStatus } from '@/types/models'
 
@@ -88,7 +96,7 @@ export default function SchedulePage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const project = useProject(projectId)
   const allItems = useLiveRecords('scheduleItems', projectId)
-  const people = useLiveRecords('people')
+  const people = usePersonDirectory()
 
   const [planType, setPlanType] = useState<PlanType>('milestone')
   const [view, setView] = useState<ScheduleView>('gantt')
@@ -102,7 +110,7 @@ export default function SchedulePage() {
 
   const personName = useMemo(() => {
     const map = new Map(people.map((person) => [person.id, person.name]))
-    return (id: string | null) => (id ? map.get(id) ?? '—' : '')
+    return (id: string | null) => (id ? (map.get(id) ?? '—') : '')
   }, [people])
 
   const progressMap = useMemo(() => computeScheduleProgress(allItems), [allItems])
@@ -297,19 +305,23 @@ export default function SchedulePage() {
   }
 
   const handleQuickUpdate = (id: string, patch: Partial<ScheduleItem>) => {
-    void updateRecord('scheduleItems', id, patch)
-      .catch((error) => toast.error(error instanceof Error ? error.message : '更新失败'))
+    void updateRecord('scheduleItems', id, patch).catch((error) =>
+      toast.error(error instanceof Error ? error.message : '更新失败'),
+    )
   }
 
   const handleDelete = async (item: ScheduleItem) => {
     const descendants = collectDescendantIds(planItems, item.id)
     const affected = allItems.filter(
       (other) =>
-        (other.parentId === item.id || other.linkId === item.id || (other.dependencies ?? []).includes(item.id)) &&
+        (other.parentId === item.id ||
+          other.linkId === item.id ||
+          (other.dependencies ?? []).includes(item.id)) &&
         other.id !== item.id,
     )
     for (const child of planItems) {
-      if (child.parentId === item.id) await updateRecord('scheduleItems', child.id, { parentId: null })
+      if (child.parentId === item.id)
+        await updateRecord('scheduleItems', child.id, { parentId: null })
       if (child.id !== item.id && (child.dependencies ?? []).includes(item.id)) {
         await updateRecord('scheduleItems', child.id, {
           dependencies: child.dependencies.filter((dep) => dep !== item.id),
@@ -356,8 +368,12 @@ export default function SchedulePage() {
       width: 'minmax(200px,1.8fr)',
       render: ({ item, depth }) => (
         <div className="flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
-          {depth > 0 && <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />}
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
+          {depth > 0 && (
+            <CornerDownRight className="h-3 w-3 shrink-0 text-slate-300 dark:text-slate-600" />
+          )}
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+            {item.name}
+          </span>
         </div>
       ),
     },
@@ -393,7 +409,10 @@ export default function SchedulePage() {
         const info = progressMap.get(item.id)
         const value = info?.progress ?? item.progress ?? 0
         return (
-          <div className="flex items-center gap-2" title={info?.rolledUp ? '进度自动取子项均值' : undefined}>
+          <div
+            className="flex items-center gap-2"
+            title={info?.rolledUp ? '进度自动取子项均值' : undefined}
+          >
             <ProgressBar value={value} className="w-14" tone={value >= 100 ? 'green' : 'blue'} />
             <span className="w-8 text-right text-xs tabular-nums">{value}%</span>
             {info?.rolledUp && <span className="text-[10px] text-slate-400">自动</span>}
@@ -415,7 +434,11 @@ export default function SchedulePage() {
         const names = (item.dependencies ?? [])
           .map((id) => planItems.find((it) => it.id === id)?.name)
           .filter(Boolean)
-        return <span className="truncate text-xs text-slate-500">{names.length ? names.join('、') : '—'}</span>
+        return (
+          <span className="truncate text-xs text-slate-500">
+            {names.length ? names.join('、') : '—'}
+          </span>
+        )
       },
     },
     {
@@ -424,14 +447,35 @@ export default function SchedulePage() {
       width: 112,
       align: 'right',
       render: ({ item }) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="添加子任务" aria-label="添加子任务" onClick={() => openCreate(item.id)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="添加子任务"
+            aria-label="添加子任务"
+            onClick={() => openCreate(item.id)}
+          >
             <Plus className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(item)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(item)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(item)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(item)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -467,7 +511,8 @@ export default function SchedulePage() {
       <div className="mb-3">
         <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">进度管理</h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          里程碑计划、项目计划、开发计划三份清单，各自支持思维导图 / 甘特图 / 表格；子项关联父项后父项进度自动取均值
+          里程碑计划、项目计划、开发计划三份清单，各自支持思维导图 / 甘特图 /
+          表格；子项关联父项后父项进度自动取均值
         </p>
       </div>
 
@@ -627,7 +672,10 @@ export default function SchedulePage() {
                 disabled={rolledUp}
                 value={form.progress}
                 onChange={(event) =>
-                  setForm({ ...form, progress: Math.min(100, Math.max(0, Number(event.target.value) || 0)) })
+                  setForm({
+                    ...form,
+                    progress: Math.min(100, Math.max(0, Number(event.target.value) || 0)),
+                  })
                 }
               />
             </Field>
@@ -638,6 +686,7 @@ export default function SchedulePage() {
               <PersonSelect
                 value={form.ownerId}
                 onChange={(ownerId) => setForm({ ...form, ownerId })}
+                source="both"
                 allowCreate
               />
             </Field>
@@ -703,7 +752,9 @@ export default function SchedulePage() {
                 onChange={(event) =>
                   setForm({
                     ...form,
-                    dependencies: Array.from(event.target.selectedOptions).map((option) => option.value),
+                    dependencies: Array.from(event.target.selectedOptions).map(
+                      (option) => option.value,
+                    ),
                   })
                 }
                 className="h-24 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[13px] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"

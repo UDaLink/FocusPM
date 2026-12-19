@@ -1,5 +1,6 @@
 import { db } from '@/db/db'
 import { emitDataChanged, PROJECT_COLLECTIONS, type CollectionName } from '@/db/repo'
+import { removePersonFromMeeting } from '@/lib/personRefs'
 import type { ChangeSet, OperationChange, OperationLog, SyncCollection } from '@/types/models'
 import { uid } from '@/lib/utils'
 
@@ -24,6 +25,45 @@ async function softDeleteChildren(
       kind: 'update',
       before: child,
       after,
+    })
+  }
+}
+
+async function clearPersonOwnerReferences(
+  personId: string,
+  ts: number,
+  changes: OperationChange[],
+) {
+  const ownerCollections = ['scopeNodes', 'scheduleItems', 'risks', 'issues'] as const
+  for (const collection of ownerCollections) {
+    const table = db.table(collection)
+    const rows = (await table.toArray()) as AnyRow[]
+    for (const row of rows) {
+      if (row.deleted || row.ownerId !== personId) continue
+      const after = { ...row, ownerId: null, updatedAt: ts }
+      await table.put(after)
+      changes.push({
+        collection,
+        recordId: row.id,
+        kind: 'update',
+        before: row,
+        after,
+      })
+    }
+  }
+  const meetings = await db.meetings.toArray()
+  for (const meeting of meetings) {
+    if (meeting.deleted) continue
+    const next = removePersonFromMeeting(meeting, personId)
+    if (!next) continue
+    const after = { ...next, updatedAt: ts }
+    await db.meetings.put(after)
+    changes.push({
+      collection: 'meetings',
+      recordId: meeting.id,
+      kind: 'update',
+      before: { ...meeting },
+      after: { ...after },
     })
   }
 }
@@ -86,9 +126,10 @@ export async function applyChangeSet(changeSet: ChangeSet): Promise<OperationLog
           for (const childCollection of PROJECT_COLLECTIONS) {
             await softDeleteChildren(childCollection, 'projectId', item.recordId, ts, changes)
           }
-        } else if (item.collection === 'people') {
+        } else if (item.collection === 'resources' || item.collection === 'customers') {
           await softDeleteChildren('teamMembers', 'personId', item.recordId, ts, changes)
           await softDeleteChildren('stakeholders', 'personId', item.recordId, ts, changes)
+          await clearPersonOwnerReferences(item.recordId, ts, changes)
         }
 
         const after = { ...existing, deleted: true, updatedAt: ts }
@@ -130,6 +171,7 @@ export async function undoOperationLog(logId: string): Promise<void> {
     const ts = Date.now()
     const reversed = [...log.changes].reverse()
     for (const change of reversed) {
+      if (!db.tables.some((table) => table.name === change.collection)) continue
       const table = db.table(change.collection)
       if (change.kind === 'create') {
         const existing = (await table.get(change.recordId)) as AnyRow | undefined

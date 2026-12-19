@@ -1,16 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Copy,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Pencil,
-  Plus,
-  Trash2 } from 'lucide-react'
+import { Copy, ExternalLink, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -60,13 +51,18 @@ export default function ResourcesPage() {
   const [form, setForm] = useState(EMPTY)
   const [deleting, setDeleting] = useState<ProjectResource | null>(null)
 
-  const deliverableMap = useMemo(() => new Map(deliverables.map((item) => [item.id, item])), [deliverables])
+  const deliverableMap = useMemo(
+    () => new Map(deliverables.map((item) => [item.id, item])),
+    [deliverables],
+  )
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return resources.filter((item) => {
       if (typeFilter !== 'all' && item.type !== typeFilter) return false
       if (!keyword) return true
-      return `${item.name} ${item.username} ${item.url} ${item.note}`.toLowerCase().includes(keyword)
+      return `${item.name} ${item.username} ${item.url} ${item.note}`
+        .toLowerCase()
+        .includes(keyword)
     })
   }, [resources, search, typeFilter])
 
@@ -117,7 +113,9 @@ export default function ResourcesPage() {
       sortValue: (row) => row.name,
       render: (row) => (
         <div className="flex items-center gap-1.5">
-          <span className="truncate font-medium text-slate-800 dark:text-slate-100">{row.name}</span>
+          <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+            {row.name}
+          </span>
           {row.type === 'account' && <KeyRound className="h-3 w-3 shrink-0 text-amber-500" />}
         </div>
       ),
@@ -128,7 +126,9 @@ export default function ResourcesPage() {
       width: 88,
       sortValue: (row) => row.type,
       render: (row) => (
-        <Badge tone={optionTone(RESOURCE_TYPE_OPTIONS, row.type)}>{optionLabel(RESOURCE_TYPE_OPTIONS, row.type)}</Badge>
+        <Badge tone={optionTone(RESOURCE_TYPE_OPTIONS, row.type)}>
+          {optionLabel(RESOURCE_TYPE_OPTIONS, row.type)}
+        </Badge>
       ),
     },
     {
@@ -170,7 +170,11 @@ export default function ResourcesPage() {
               className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               onClick={() => setRevealed((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
             >
-              {revealed[row.id] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {revealed[row.id] ? (
+                <EyeOff className="h-3.5 w-3.5" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" />
+              )}
             </button>
             <button
               type="button"
@@ -216,7 +220,8 @@ export default function ResourcesPage() {
       key: 'deliverable',
       header: '关联交付物',
       width: 120,
-      render: (row) => (row.deliverableId ? deliverableMap.get(row.deliverableId)?.name ?? '—' : '—'),
+      render: (row) =>
+        row.deliverableId ? (deliverableMap.get(row.deliverableId)?.name ?? '—') : '—',
     },
     {
       key: 'actions',
@@ -224,11 +229,26 @@ export default function ResourcesPage() {
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -241,10 +261,17 @@ export default function ResourcesPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">项目资料</h2>
-          <p className="mt-0.5 text-xs text-slate-400">统一记录项目账号密码、文档链接与备注；文档链接会自动汇总到「资料管理 → 归档库」</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            统一记录项目账号密码、文档链接与备注；文档链接会自动汇总到「资料中心 → 归档库」
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索资料…" className="w-44" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索资料…"
+            className="w-44"
+          />
           <Select
             value={typeFilter}
             onChange={(event) => setTypeFilter(event.target.value as 'all' | ResourceType)}
@@ -353,7 +380,9 @@ export default function ResourcesPage() {
             <Field label="关联交付物">
               <Select
                 value={form.deliverableId ?? ''}
-                onChange={(event) => setForm({ ...form, deliverableId: event.target.value || null })}
+                onChange={(event) =>
+                  setForm({ ...form, deliverableId: event.target.value || null })
+                }
               >
                 <option value="">不关联</option>
                 {deliverables.map((item) => (
@@ -364,7 +393,11 @@ export default function ResourcesPage() {
               </Select>
             </Field>
             <Field label="备注" className="sm:col-span-1">
-              <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
+              <Textarea
+                rows={2}
+                value={form.note}
+                onChange={(event) => setForm({ ...form, note: event.target.value })}
+              />
             </Field>
           </div>
         </div>
@@ -383,4 +416,5 @@ export default function ResourcesPage() {
         }}
       />
     </div>
-  )}
+  )
+}

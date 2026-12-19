@@ -27,14 +27,14 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 
 ## 为什么这样设计
 
-| 目标 | 设计选择 |
-| --- | --- |
-| 不需要买服务器、不需要备案 | 前端作为静态站点托管在 Cloudflare Pages，两个代理用 Pages Functions 免费额度运行 |
-| 跨终端、跨电脑同步数据 | WebDAV 协议（默认坚果云），同步密钥与凭证只保存在本机 |
-| 数据隐私 | 全库端到端加密，云端仅存密文；业务数据默认只存本地 IndexedDB |
-| 性能极高 | 全部页面与重型依赖（思维导图、PDF、Excel、Word 解析）按需懒加载；百行以上表格启用虚拟滚动；本地数据库读写零网络延迟 |
-| 扩展性极好 | 数据模型集中在 `src/types/models.ts`，18 个可同步集合统一走 `repo.ts` 的通用仓储与分片同步；AI 工具按实体表驱动；新增模块只需扩展模型、集合、页面与工具定义 |
-| 交互体验极棒 | 侧边栏推拉与宽度记忆、命令式反馈（toast）、草稿确认制 AI 写入、可撤销操作日志、完整键盘可达的表单与弹窗 |
+| 目标                       | 设计选择                                                                                                                                                    |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 不需要买服务器、不需要备案 | 前端作为静态站点托管在 Cloudflare Pages，两个代理用 Pages Functions 免费额度运行                                                                            |
+| 跨终端、跨电脑同步数据     | WebDAV 协议（默认坚果云），同步密钥与凭证只保存在本机                                                                                                       |
+| 数据隐私                   | 全库端到端加密，云端仅存密文；业务数据默认只存本地 IndexedDB                                                                                                |
+| 性能极高                   | 全部页面与重型依赖（思维导图、PDF、Excel、Word 解析）按需懒加载；百行以上表格启用虚拟滚动；本地数据库读写零网络延迟                                         |
+| 扩展性极好                 | 数据模型集中在 `src/types/models.ts`，18 个可同步集合统一走 `repo.ts` 的通用仓储与分片同步；AI 工具按实体表驱动；新增模块只需扩展模型、集合、页面与工具定义 |
+| 交互体验极棒               | 侧边栏推拉与宽度记忆、命令式反馈（toast）、草稿确认制 AI 写入、可撤销操作日志、完整键盘可达的表单与弹窗                                                     |
 
 ## 前端分层
 
@@ -54,31 +54,32 @@ FocusPM 是一个**纯静态前端 + 两个 Serverless 转发函数**的本地�
 
 ## 路由
 
-| 路径 | 页面 |
-| --- | --- |
-| `/` | 工作台 |
-| `/projects` | 项目中心（项目列表） |
-| `/projects/:projectId/overview` | 项目信息 |
-| `/projects/:projectId/scope` | 范围管理 |
-| `/projects/:projectId/schedule` | 进度管理 |
-| `/projects/:projectId/team` | 团队管理 |
-| `/projects/:projectId/stakeholders` | 相关方管理 |
-| `/projects/:projectId/meetings` | 会议管理 |
-| `/projects/:projectId/risks` | 风险管理 |
-| `/projects/:projectId/issues` | 问题管理 |
-| `/projects/:projectId/deliverables` | 交付物清单 |
-| `/projects/:projectId/resources` | 项目资料 |
-| `/projects/:projectId/retrospective` | 项目复盘 |
-| `/people` | 人员管理 |
-| `/archive` | 资料管理 → 归档库 |
-| `/templates` | 资料管理 → 模板库 |
-| `/settings` | 系统管理 |
+| 路径                                 | 页面                 |
+| ------------------------------------ | -------------------- |
+| `/`                                  | 工作台               |
+| `/projects`                          | 项目中心（项目列表） |
+| `/projects/:projectId/overview`      | 项目信息             |
+| `/projects/:projectId/scope`         | 范围管理             |
+| `/projects/:projectId/schedule`      | 进度管理             |
+| `/projects/:projectId/team`          | 团队管理             |
+| `/projects/:projectId/stakeholders`  | 相关方管理           |
+| `/projects/:projectId/meetings`      | 会议管理             |
+| `/projects/:projectId/risks`         | 风险管理             |
+| `/projects/:projectId/issues`        | 问题管理             |
+| `/projects/:projectId/deliverables`  | 交付物清单           |
+| `/projects/:projectId/resources`     | 项目资料             |
+| `/projects/:projectId/retrospective` | 项目复盘             |
+| `/resources`                         | 资源中心             |
+| `/customers`                         | 客户中心             |
+| `/archive`                           | 资料中心 → 归档库    |
+| `/templates`                         | 资料中心 → 模板库    |
+| `/settings`                          | 系统管理             |
 
 所有业务页面均为路由级懒加载（`React.lazy`），部署时 `public/_redirects` 将未知路径回退到 `index.html` 以支持 SPA 刷新与 PWA。
 
 ## 性能策略
 
-- **首屏预算**：首屏 JS gzip ≤ 250KB。重型依赖拆分为独立懒加载 chunk：`mindmap`（思维导图）、`pinyin`（人员搜索拼音，仅输入英文时动态加载且不进入 PWA 预缓存）、`pdf`、`xlsx`、`mammoth`；基础依赖拆为 `react-vendor`、`dexie`、`date-fns`。
+- **首屏预算**：首屏 JS gzip ≤ 250KB。重型依赖拆分为独立懒加载 chunk：`mindmap`（思维导图）、`pinyin`（档案搜索拼音，仅输入英文时动态加载且不进入 PWA 预缓存）、`pdf`、`xlsx`、`mammoth`；基础依赖拆为 `react-vendor`、`dexie`、`date-fns`。
 - **虚拟滚动**：`DataTable` 超过 80 行时启用 `@tanstack/react-virtual`，支撑 1000 行级表格流畅滚动。
 - **按需解析**：资料解析器（PDF / Word / Excel）通过动态 `import()` 加载，仅在用户上传对应文件时下载。
 - **本地读写**：数据直接读写 IndexedDB，无网络往返；同步与 AI 请求全部异步非阻塞。

@@ -10,7 +10,8 @@ import type {
   ManualEvent,
   Meeting,
   OperationLog,
-  Person,
+  PersonProfile,
+  PersonSource,
   PersonalTodo,
   Project,
   ProjectResource,
@@ -25,6 +26,7 @@ import type {
 } from '@/types/models'
 import { DEFAULT_AI_CONFIG, DEFAULT_SETTINGS, DEFAULT_SYNC_CONFIG } from '@/types/models'
 import { normalizeText, todayISO, uid } from '@/lib/utils'
+import { removePersonFromMeeting } from '@/lib/personRefs'
 
 export const DATA_CHANGED_EVENT = 'focuspm:data-changed'
 
@@ -46,7 +48,8 @@ export interface CollectionMap {
   deliverables: Deliverable
   projectResources: ProjectResource
   retrospectives: Retrospective
-  people: Person
+  resources: PersonProfile
+  customers: PersonProfile
   archiveItems: ArchiveItem
   templates: Template
   personalTodos: PersonalTodo
@@ -210,7 +213,7 @@ export async function deleteProjectCascade(projectId: string): Promise<void> {
   emitDataChanged()
 }
 
-/* ------------------------------- 人员联动 ------------------------------- */
+/* --------------------------- 资源中心 / 客户中心联动 --------------------------- */
 
 export interface PersonInput {
   name: string
@@ -221,10 +224,14 @@ export interface PersonInput {
   note?: string
 }
 
+export function personCollection(source: PersonSource): 'resources' | 'customers' {
+  return source === 'resource' ? 'resources' : 'customers'
+}
+
 export function findDuplicatePerson(
-  people: Person[],
+  people: PersonProfile[],
   input: PersonInput,
-): Person | undefined {
+): PersonProfile | undefined {
   const name = normalizeText(input.name)
   if (!name) return undefined
   const phone = normalizeText(input.phone)
@@ -239,12 +246,16 @@ export function findDuplicatePerson(
   })
 }
 
-/** 项目内新建人员：若全局已存在同名且单位/电话/邮箱一致的人则复用，避免重复 */
-export async function findOrCreatePerson(input: PersonInput): Promise<Person> {
-  const people = (await db.people.toArray()).filter((p) => !p.deleted)
+/** 在指定中心新建档案：若该中心已存在同名且单位/电话/邮箱一致的档案则复用 */
+export async function findOrCreatePerson(
+  source: PersonSource,
+  input: PersonInput,
+): Promise<PersonProfile> {
+  const table = source === 'resource' ? db.resources : db.customers
+  const people = (await table.toArray()).filter((p) => !p.deleted)
   const duplicate = findDuplicatePerson(people, input)
   if (duplicate) return duplicate
-  return createRecord('people', {
+  return createRecord(personCollection(source), {
     name: input.name.trim(),
     organization: input.organization?.trim() ?? '',
     title: input.title?.trim() ?? '',
@@ -254,26 +265,81 @@ export async function findOrCreatePerson(input: PersonInput): Promise<Person> {
   })
 }
 
-export async function deletePersonCascade(personId: string): Promise<void> {
+/** 删除档案并解除其在所有项目里的引用：团队成员 / 相关方、负责人、会议参会人与行动项负责人 */
+export async function deletePersonCascade(source: PersonSource, personId: string): Promise<void> {
   const ts = Date.now()
-  await db.transaction('rw', [db.people, db.teamMembers, db.stakeholders], async () => {
-    const person = await db.people.get(personId)
-    if (person) await db.people.put({ ...person, deleted: true, updatedAt: ts })
-    const liveTeam = (await db.teamMembers.where('personId').equals(personId).toArray()).filter(
-      (row) => !row.deleted,
-    )
-    if (liveTeam.length) {
-      await db.teamMembers.bulkPut(liveTeam.map((row) => ({ ...row, deleted: true, updatedAt: ts })))
-    }
-    const liveStakeholders = (
-      await db.stakeholders.where('personId').equals(personId).toArray()
-    ).filter((row) => !row.deleted)
-    if (liveStakeholders.length) {
-      await db.stakeholders.bulkPut(
-        liveStakeholders.map((row) => ({ ...row, deleted: true, updatedAt: ts })),
+  const profileTable = source === 'resource' ? db.resources : db.customers
+  await db.transaction(
+    'rw',
+    [
+      db.resources,
+      db.customers,
+      db.teamMembers,
+      db.stakeholders,
+      db.scopeNodes,
+      db.scheduleItems,
+      db.risks,
+      db.issues,
+      db.meetings,
+    ],
+    async () => {
+      const person = await profileTable.get(personId)
+      if (person) await profileTable.put({ ...person, deleted: true, updatedAt: ts })
+
+      const liveTeam = (await db.teamMembers.where('personId').equals(personId).toArray()).filter(
+        (row) => !row.deleted,
       )
-    }
-  })
+      if (liveTeam.length) {
+        await db.teamMembers.bulkPut(
+          liveTeam.map((row) => ({ ...row, deleted: true, updatedAt: ts })),
+        )
+      }
+      const liveStakeholders = (
+        await db.stakeholders.where('personId').equals(personId).toArray()
+      ).filter((row) => !row.deleted)
+      if (liveStakeholders.length) {
+        await db.stakeholders.bulkPut(
+          liveStakeholders.map((row) => ({ ...row, deleted: true, updatedAt: ts })),
+        )
+      }
+
+      const liveScope = (await db.scopeNodes.toArray()).filter(
+        (row) => !row.deleted && row.ownerId === personId,
+      )
+      if (liveScope.length) {
+        await db.scopeNodes.bulkPut(
+          liveScope.map((row) => ({ ...row, ownerId: null, updatedAt: ts })),
+        )
+      }
+      const liveSchedule = (await db.scheduleItems.toArray()).filter(
+        (row) => !row.deleted && row.ownerId === personId,
+      )
+      if (liveSchedule.length) {
+        await db.scheduleItems.bulkPut(
+          liveSchedule.map((row) => ({ ...row, ownerId: null, updatedAt: ts })),
+        )
+      }
+      const liveRisks = (await db.risks.toArray()).filter(
+        (row) => !row.deleted && row.ownerId === personId,
+      )
+      if (liveRisks.length) {
+        await db.risks.bulkPut(liveRisks.map((row) => ({ ...row, ownerId: null, updatedAt: ts })))
+      }
+      const liveIssues = (await db.issues.toArray()).filter(
+        (row) => !row.deleted && row.ownerId === personId,
+      )
+      if (liveIssues.length) {
+        await db.issues.bulkPut(liveIssues.map((row) => ({ ...row, ownerId: null, updatedAt: ts })))
+      }
+
+      const liveMeetings = (await db.meetings.toArray()).filter((row) => !row.deleted)
+      const updatedMeetings = liveMeetings.flatMap((meeting) => {
+        const next = removePersonFromMeeting(meeting, personId)
+        return next ? [{ ...next, updatedAt: ts }] : []
+      })
+      if (updatedMeetings.length) await db.meetings.bulkPut(updatedMeetings)
+    },
+  )
   emitDataChanged()
 }
 
@@ -391,7 +457,11 @@ export async function ensureSeeded(): Promise<void> {
 }
 
 /** 手动待办辅助：新增一条手动待办 */
-export async function addManualTodo(title: string, dueDate = '', priority: PersonalTodo['priority'] = 'medium') {
+export async function addManualTodo(
+  title: string,
+  dueDate = '',
+  priority: PersonalTodo['priority'] = 'medium',
+) {
   return createRecord('personalTodos', {
     title: title.trim(),
     done: false,

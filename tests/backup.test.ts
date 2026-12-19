@@ -20,18 +20,35 @@ describe('数据备份与恢复', () => {
       endDate: '2026-12-31',
       pinned: false,
     })
-    await createRecord('people', { name: '张三', organization: '甲方', title: '', phone: '', email: '', note: '' })
+    await createRecord('resources', {
+      name: '张三',
+      organization: '乙方',
+      title: '',
+      phone: '',
+      email: '',
+      note: '',
+    })
+    await createRecord('customers', {
+      name: '李四',
+      organization: '甲方',
+      title: '',
+      phone: '',
+      email: '',
+      note: '',
+    })
 
     const backup = await exportBackup()
     expect(backup.app).toBe('FocusPM')
     expect(backup.version).toBe(1)
     expect(backup.collections.projects).toHaveLength(1)
-    expect(backup.collections.people).toHaveLength(1)
+    expect(backup.collections.resources).toHaveLength(1)
+    expect(backup.collections.customers).toHaveLength(1)
     expect(backup.collections.templates).toHaveLength(4)
 
     await clearAllData()
     expect(await db.projects.count()).toBe(0)
-    expect(await db.people.count()).toBe(0)
+    expect(await db.resources.count()).toBe(0)
+    expect(await db.customers.count()).toBe(0)
     // 清空后自动重新写入默认模板
     expect(await db.templates.count()).toBe(4)
 
@@ -40,7 +57,8 @@ describe('数据备份与恢复', () => {
     const projects = await db.projects.toArray()
     expect(projects).toHaveLength(1)
     expect(projects[0]?.name).toBe('备份项目')
-    expect(await db.people.toArray()).toHaveLength(1)
+    expect(await db.resources.toArray()).toHaveLength(1)
+    expect(await db.customers.toArray()).toHaveLength(1)
     expect(await db.templates.count()).toBe(4)
   })
 

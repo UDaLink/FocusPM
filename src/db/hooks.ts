@@ -1,7 +1,8 @@
+import { useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './db'
 import { getLocalSettings, tableOf, type CollectionMap, type CollectionName } from './repo'
-import type { LocalSettings, Project } from '@/types/models'
+import type { LocalSettings, PersonProfile, PersonSource, Project } from '@/types/models'
 
 export function useSettings(): LocalSettings | undefined {
   return useLiveQuery(() => getLocalSettings(), [], undefined)
@@ -46,28 +47,39 @@ export function useLiveRecords<K extends CollectionName>(
   return result ?? []
 }
 
+export interface DirectoryPerson extends PersonProfile {
+  source: PersonSource
+}
+
+/** 合并资源中心与客户中心的档案（供允许两边选的负责人 / 会议选人使用） */
+export function usePersonDirectory(): DirectoryPerson[] {
+  const resources = useLiveRecords('resources')
+  const customers = useLiveRecords('customers')
+  return useMemo(
+    () => [
+      ...resources.map((person) => ({ ...person, source: 'resource' as const })),
+      ...customers.map((person) => ({ ...person, source: 'customer' as const })),
+    ],
+    [resources, customers],
+  )
+}
+
 /** 获取所有未删除的全部项目范围数据（工作台聚合用） */
 export function useAllSyncedData() {
   return useLiveQuery(
     async () => {
-      const [
-        projects,
-        meetings,
-        issues,
-        risks,
-        deliverables,
-        scheduleItems,
-        manualEvents,
-      ] = await Promise.all([
-        db.projects.toArray(),
-        db.meetings.toArray(),
-        db.issues.toArray(),
-        db.risks.toArray(),
-        db.deliverables.toArray(),
-        db.scheduleItems.toArray(),
-        db.manualEvents.toArray(),
-      ])
-      const live = <T extends { deleted?: boolean }>(rows: T[]) => rows.filter((row) => !row.deleted)
+      const [projects, meetings, issues, risks, deliverables, scheduleItems, manualEvents] =
+        await Promise.all([
+          db.projects.toArray(),
+          db.meetings.toArray(),
+          db.issues.toArray(),
+          db.risks.toArray(),
+          db.deliverables.toArray(),
+          db.scheduleItems.toArray(),
+          db.manualEvents.toArray(),
+        ])
+      const live = <T extends { deleted?: boolean }>(rows: T[]) =>
+        rows.filter((row) => !row.deleted)
       return {
         projects: live(projects),
         meetings: live(meetings),

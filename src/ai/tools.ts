@@ -20,7 +20,8 @@ export const AI_ENTITIES = [
   'deliverables',
   'projectResources',
   'retrospectives',
-  'people',
+  'resources',
+  'customers',
   'archiveItems',
   'templates',
   'personalTodos',
@@ -95,8 +96,19 @@ const FIELD_WHITELIST: Record<AIEntity, string[]> = {
     'deliverableId',
   ],
   retrospectives: ['projectId', 'good', 'bad', 'improvements', 'reusable'],
-  people: ['name', 'organization', 'title', 'phone', 'email', 'note'],
-  archiveItems: ['projectId', 'type', 'name', 'link', 'note', 'tags', 'fileName', 'fileMime', 'fileSize'],
+  resources: ['name', 'organization', 'title', 'phone', 'email', 'note'],
+  customers: ['name', 'organization', 'title', 'phone', 'email', 'note'],
+  archiveItems: [
+    'projectId',
+    'type',
+    'name',
+    'link',
+    'note',
+    'tags',
+    'fileName',
+    'fileMime',
+    'fileSize',
+  ],
   templates: ['name', 'category', 'content'],
   personalTodos: ['title', 'done', 'dueDate', 'priority', 'note'],
   manualEvents: ['title', 'date', 'startTime', 'endTime', 'note'],
@@ -112,14 +124,23 @@ function pickFields(entity: AIEntity, data: Record<string, unknown>): Record<str
 }
 
 function pickEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
-  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback
 }
 
 function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : value === undefined || value === null ? fallback : String(value)
+  return typeof value === 'string'
+    ? value
+    : value === undefined || value === null
+      ? fallback
+      : String(value)
 }
 
-export function recordTitle(entity: AIEntity | SyncCollection, record: Record<string, unknown> | null | undefined): string {
+export function recordTitle(
+  entity: AIEntity | SyncCollection,
+  record: Record<string, unknown> | null | undefined,
+): string {
   if (!record) return ''
   const candidates = ['name', 'title', 'description', 'content']
   for (const key of candidates) {
@@ -161,7 +182,11 @@ export const AI_TOOL_DEFINITIONS = [
         type: 'object',
         properties: {
           entity: { type: 'string', enum: ENTITY_ENUM },
-          data: { type: 'object', description: '字段键值对，字段名必须严格遵守系统提示中的定义', additionalProperties: true },
+          data: {
+            type: 'object',
+            description: '字段键值对，字段名必须严格遵守系统提示中的定义',
+            additionalProperties: true,
+          },
         },
         required: ['entity', 'data'],
       },
@@ -171,7 +196,8 @@ export const AI_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'update_record',
-      description: '修改一条已有记录（或同一轮中刚创建待确认的记录），只传要变更的字段，加入待确认变更集。',
+      description:
+        '修改一条已有记录（或同一轮中刚创建待确认的记录），只传要变更的字段，加入待确认变更集。',
       parameters: {
         type: 'object',
         properties: {
@@ -232,7 +258,11 @@ export class ChangeSetBuilder {
     // 项目内实体补齐 projectId 并校验
     if (PROJECT_SCOPED_ENTITIES.includes(entity)) {
       const projectId = asString(data.projectId) || context.currentProjectId || ''
-      if (!projectId) return { ok: false, error: `创建${COLLECTION_ENTITY_LABELS[entity]}需要 projectId（当前不在具体项目页面）` }
+      if (!projectId)
+        return {
+          ok: false,
+          error: `创建${COLLECTION_ENTITY_LABELS[entity]}需要 projectId（当前不在具体项目页面）`,
+        }
       if (!(await this.existsPendingOrLive('projects', projectId))) {
         return { ok: false, error: `项目不存在：${projectId}` }
       }
@@ -268,27 +298,36 @@ export class ChangeSetBuilder {
         data.startDate = asString(data.startDate) || todayISO()
         data.endDate = asString(data.endDate) || data.startDate
         data.status = pickEnum(data.status, ['todo', 'doing', 'done'], 'todo')
-        data.progress = typeof data.progress === 'number' ? Math.min(100, Math.max(0, Math.round(data.progress))) : 0
+        data.progress =
+          typeof data.progress === 'number'
+            ? Math.min(100, Math.max(0, Math.round(data.progress)))
+            : 0
         data.ownerId = asString(data.ownerId) || null
         data.dependencies = Array.isArray(data.dependencies) ? data.dependencies.map(String) : []
         data.linkId = asString(data.linkId) || null
         data.order = typeof data.order === 'number' ? data.order : now % 100000
         break
       case 'teamMembers':
-        if (!asString(data.personId)) return { ok: false, error: '团队成员需要 personId（请先查询或创建 people）' }
-        if (!(await this.existsPendingOrLive('people', asString(data.personId)))) {
-          return { ok: false, error: `人员不存在：${String(data.personId)}` }
+        if (!asString(data.personId))
+          return { ok: false, error: '团队成员需要 personId（请先查询或创建资源档案 resources）' }
+        if (!(await this.existsPendingOrLive('resources', asString(data.personId)))) {
+          return { ok: false, error: `资源档案不存在：${String(data.personId)}` }
         }
         data.role = asString(data.role)
         data.duty = asString(data.duty)
         data.note = asString(data.note)
         break
       case 'stakeholders':
-        if (!asString(data.personId)) return { ok: false, error: '相关方需要 personId（请先查询或创建 people）' }
-        if (!(await this.existsPendingOrLive('people', asString(data.personId)))) {
-          return { ok: false, error: `人员不存在：${String(data.personId)}` }
+        if (!asString(data.personId))
+          return { ok: false, error: '相关方需要 personId（请先查询或创建客户档案 customers）' }
+        if (!(await this.existsPendingOrLive('customers', asString(data.personId)))) {
+          return { ok: false, error: `客户档案不存在：${String(data.personId)}` }
         }
-        data.identity = pickEnum(data.identity, ['client', 'supplier', 'partner', 'other'], 'client')
+        data.identity = pickEnum(
+          data.identity,
+          ['client', 'supplier', 'partner', 'other'],
+          'client',
+        )
         data.matters = asString(data.matters)
         data.notes = asString(data.notes)
         break
@@ -310,7 +349,8 @@ export class ChangeSetBuilder {
           : []
         break
       case 'risks':
-        if (!asString(data.description).trim()) return { ok: false, error: '风险描述 description 不能为空' }
+        if (!asString(data.description).trim())
+          return { ok: false, error: '风险描述 description 不能为空' }
         data.description = asString(data.description).trim()
         data.impact = pickEnum(data.impact, ['high', 'medium', 'low'], 'medium')
         data.measure = asString(data.measure)
@@ -319,7 +359,8 @@ export class ChangeSetBuilder {
         data.dueDate = asString(data.dueDate)
         break
       case 'issues':
-        if (!asString(data.description).trim()) return { ok: false, error: '问题描述 description 不能为空' }
+        if (!asString(data.description).trim())
+          return { ok: false, error: '问题描述 description 不能为空' }
         data.description = asString(data.description).trim()
         data.ownerId = asString(data.ownerId) || null
         data.dueDate = asString(data.dueDate)
@@ -347,11 +388,14 @@ export class ChangeSetBuilder {
         data.deliverableId = asString(data.deliverableId) || null
         break
       case 'retrospectives': {
-        const existing = (await db.retrospectives.where('projectId').equals(asString(data.projectId)).toArray()).find(
-          (item) => !item.deleted,
-        )
+        const existing = (
+          await db.retrospectives.where('projectId').equals(asString(data.projectId)).toArray()
+        ).find((item) => !item.deleted)
         if (existing) {
-          return { ok: false, error: `该项目已存在复盘记录（id: ${existing.id}），请改用 update_record 修改` }
+          return {
+            ok: false,
+            error: `该项目已存在复盘记录（id: ${existing.id}），请改用 update_record 修改`,
+          }
         }
         data.good = asString(data.good)
         data.bad = asString(data.bad)
@@ -359,8 +403,10 @@ export class ChangeSetBuilder {
         data.reusable = asString(data.reusable)
         break
       }
-      case 'people':
-        if (!asString(data.name).trim()) return { ok: false, error: '人员姓名 name 不能为空' }
+      case 'resources':
+      case 'customers': {
+        const label = COLLECTION_ENTITY_LABELS[entity]
+        if (!asString(data.name).trim()) return { ok: false, error: `${label}姓名 name 不能为空` }
         data.name = asString(data.name).trim()
         data.organization = asString(data.organization)
         data.title = asString(data.title)
@@ -368,9 +414,13 @@ export class ChangeSetBuilder {
         data.email = asString(data.email)
         data.note = asString(data.note)
         break
+      }
       case 'archiveItems':
         if (asString(data.type) === 'file') {
-          return { ok: false, error: 'AI 不能创建文件类型归档资料（原件由用户手动上传），请使用 type: link' }
+          return {
+            ok: false,
+            error: 'AI 不能创建文件类型归档资料（原件由用户手动上传），请使用 type: link',
+          }
         }
         if (!asString(data.name).trim()) return { ok: false, error: '归档资料名称 name 不能为空' }
         data.type = 'link'
@@ -386,7 +436,11 @@ export class ChangeSetBuilder {
       case 'templates':
         if (!asString(data.name).trim()) return { ok: false, error: '模板名称 name 不能为空' }
         data.name = asString(data.name).trim()
-        data.category = pickEnum(data.category, ['meeting', 'retrospective', 'acceptance', 'risk', 'other'], 'other')
+        data.category = pickEnum(
+          data.category,
+          ['meeting', 'retrospective', 'acceptance', 'risk', 'other'],
+          'other',
+        )
         data.content = asString(data.content)
         break
       case 'personalTodos':
@@ -447,7 +501,8 @@ export class ChangeSetBuilder {
     }
 
     const existing = (await db.table(entity).get(id)) as Record<string, unknown> | undefined
-    if (!existing || existing.deleted) return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不存在：${id}` }
+    if (!existing || existing.deleted)
+      return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不存在：${id}` }
     const now = Date.now()
     const after = { ...existing, ...patch, id, updatedAt: now }
     const item: ChangeItem = {
@@ -501,7 +556,8 @@ export class ChangeSetBuilder {
     }
 
     const existing = (await db.table(entity).get(id)) as Record<string, unknown> | undefined
-    if (!existing || existing.deleted) return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不存在：${id}` }
+    if (!existing || existing.deleted)
+      return { ok: false, error: `${COLLECTION_ENTITY_LABELS[entity]}不存在：${id}` }
     this.items.push({
       id: uid(),
       kind: 'delete',
@@ -572,15 +628,25 @@ export async function executeTool(
   if (name === 'create_record') {
     const data = (args.data ?? {}) as Record<string, unknown>
     const result = await builder.addCreate(entity, data, context)
-    return JSON.stringify(result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result)
+    return JSON.stringify(
+      result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result,
+    )
   }
   if (name === 'update_record') {
-    const result = await builder.addUpdate(entity, String(args.id ?? ''), (args.data ?? {}) as Record<string, unknown>)
-    return JSON.stringify(result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result)
+    const result = await builder.addUpdate(
+      entity,
+      String(args.id ?? ''),
+      (args.data ?? {}) as Record<string, unknown>,
+    )
+    return JSON.stringify(
+      result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result,
+    )
   }
   if (name === 'delete_record') {
     const result = await builder.addDelete(entity, String(args.id ?? ''))
-    return JSON.stringify(result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result)
+    return JSON.stringify(
+      result.ok ? { ...result, queued: true, message: '已加入待确认变更集' } : result,
+    )
   }
   return JSON.stringify({ ok: false, error: `未知工具：${name}` })
 }

@@ -9,7 +9,6 @@ import {
   Field,
   Input,
   Modal,
-  PageHeader,
   SearchInput,
   Select,
   Textarea,
@@ -82,19 +81,13 @@ export default function TemplatesPage() {
 
   return (
     <div>
-      <PageHeader
-        title="模板库"
-        description="沉淀会议纪要、项目复盘、验收清单、风险登记等文本模板，记录会议与复盘时可一键套用"
-        actions={
-          <Button variant="primary" onClick={openCreate}>
-            <Plus className="h-3.5 w-3.5" />
-            新建模板
-          </Button>
-        }
-      />
-
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <SearchInput value={search} onChange={setSearch} placeholder="搜索模板…" className="w-full sm:w-60" />
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="搜索模板…"
+          className="w-full sm:w-60"
+        />
         <Select
           value={categoryFilter}
           onChange={(event) => setCategoryFilter(event.target.value as 'all' | TemplateCategory)}
@@ -108,6 +101,10 @@ export default function TemplatesPage() {
           ))}
         </Select>
         <span className="ml-auto text-xs text-slate-400">共 {filtered.length} 个模板</span>
+        <Button variant="primary" onClick={openCreate}>
+          <Plus className="h-3.5 w-3.5" />
+          新建模板
+        </Button>
       </div>
 
       {filtered.length === 0 ? (
@@ -133,22 +130,44 @@ export default function TemplatesPage() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{template.name}</h3>
+                  <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    {template.name}
+                  </h3>
                   <div className="mt-1 flex items-center gap-2">
                     <Badge tone={optionTone(TEMPLATE_CATEGORY_OPTIONS, template.category)}>
                       {optionLabel(TEMPLATE_CATEGORY_OPTIONS, template.category)}
                     </Badge>
-                    <span className="text-[11px] text-slate-400">更新于 {fmtDate(new Date(template.updatedAt).toISOString())}</span>
+                    <span className="text-[11px] text-slate-400">
+                      更新于 {fmtDate(new Date(template.updatedAt).toISOString())}
+                    </span>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <Button variant="ghost" size="icon-sm" title="复制内容" aria-label="复制内容" onClick={() => copyContent(template)}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="复制内容"
+                    aria-label="复制内容"
+                    onClick={() => copyContent(template)}
+                  >
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(template)}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="编辑"
+                    aria-label="编辑"
+                    onClick={() => openEdit(template)}
+                  >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(template)}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    title="删除"
+                    aria-label="删除"
+                    onClick={() => setDeleting(template)}
+                  >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
@@ -187,7 +206,9 @@ export default function TemplatesPage() {
             <Field label="分类">
               <Select
                 value={form.category}
-                onChange={(event) => setForm({ ...form, category: event.target.value as TemplateCategory })}
+                onChange={(event) =>
+                  setForm({ ...form, category: event.target.value as TemplateCategory })
+                }
               >
                 {TEMPLATE_CATEGORY_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -197,7 +218,10 @@ export default function TemplatesPage() {
               </Select>
             </Field>
           </div>
-          <Field label="模板内容" hint="支持 Markdown；复盘模板中使用「## 做得好的地方」等二级标题可自动对应到复盘字段">
+          <Field
+            label="模板内容"
+            hint="支持 Markdown；复盘模板中使用「## 做得好的地方」等二级标题可自动对应到复盘字段"
+          >
             <Textarea
               rows={12}
               value={form.content}

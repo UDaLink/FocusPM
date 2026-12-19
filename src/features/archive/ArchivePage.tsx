@@ -1,7 +1,4 @@
-import {
-  useMemo,
-  useRef,
-  useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Download,
@@ -13,7 +10,7 @@ import {
   Plus,
   Trash2,
   Upload,
-  } from 'lucide-react'
+} from 'lucide-react'
 import {
   Badge,
   Button,
@@ -22,7 +19,6 @@ import {
   Field,
   Input,
   Modal,
-  PageHeader,
   SearchInput,
   Select,
   Textarea,
@@ -68,7 +64,10 @@ export default function ArchivePage() {
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  const projectMap = useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects],
+  )
   const allTags = useMemo(() => {
     const set = new Set<string>()
     for (const item of archiveItems) for (const tag of item.tags ?? []) set.add(tag)
@@ -85,7 +84,9 @@ export default function ArchivePage() {
         name: item.name,
         docType: item.type,
         projectId: item.projectId,
-        projectName: item.projectId ? projectMap.get(item.projectId)?.name ?? '项目已删除' : '未关联项目',
+        projectName: item.projectId
+          ? (projectMap.get(item.projectId)?.name ?? '项目已删除')
+          : '未关联项目',
         link: item.link,
         tags: item.tags ?? [],
         note: item.note,
@@ -121,7 +122,9 @@ export default function ArchivePage() {
       if (typeFilter !== 'all' && row.docType !== typeFilter) return false
       if (tagFilter !== 'all' && !row.tags.includes(tagFilter)) return false
       if (!keyword) return true
-      return `${row.name} ${row.note} ${row.tags.join(' ')} ${row.link}`.toLowerCase().includes(keyword)
+      return `${row.name} ${row.note} ${row.tags.join(' ')} ${row.link}`
+        .toLowerCase()
+        .includes(keyword)
     })
   }, [rows, search, projectFilter, typeFilter, tagFilter])
 
@@ -152,7 +155,9 @@ export default function ArchivePage() {
           emitDataChanged()
           success++
         } catch (error) {
-          toast.error(`上传 ${file.name} 失败：${error instanceof Error ? error.message : String(error)}`)
+          toast.error(
+            `上传 ${file.name} 失败：${error instanceof Error ? error.message : String(error)}`,
+          )
         }
       }
       if (success > 0) toast.success(`已上传 ${success} 个文件到归档库`)
@@ -212,7 +217,13 @@ export default function ArchivePage() {
 
   const openCreateLink = () => {
     setEditing(null)
-    setForm({ name: '', link: '', projectId: projectFilter !== 'all' ? projectFilter : '', tags: '', note: '' })
+    setForm({
+      name: '',
+      link: '',
+      projectId: projectFilter !== 'all' ? projectFilter : '',
+      tags: '',
+      note: '',
+    })
     setLinkModalOpen(true)
   }
 
@@ -260,7 +271,10 @@ export default function ArchivePage() {
             {row.tags.length > 0 && (
               <div className="mt-0.5 flex flex-wrap gap-1">
                 {row.tags.map((tag) => (
-                  <span key={tag} className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                  <span
+                    key={tag}
+                    className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                  >
                     {tag}
                   </span>
                 ))}
@@ -276,7 +290,9 @@ export default function ArchivePage() {
       width: 76,
       sortValue: (row) => row.docType,
       render: (row) => (
-        <Badge tone={row.docType === 'file' ? 'blue' : 'gray'}>{row.docType === 'file' ? '文件' : '链接'}</Badge>
+        <Badge tone={row.docType === 'file' ? 'blue' : 'gray'}>
+          {row.docType === 'file' ? '文件' : '链接'}
+        </Badge>
       ),
     },
     {
@@ -329,7 +345,11 @@ export default function ArchivePage() {
       header: '更新时间',
       width: 102,
       sortValue: (row) => row.updatedAt,
-      render: (row) => <span className="text-xs text-slate-400">{fmtDate(new Date(row.updatedAt).toISOString())}</span>,
+      render: (row) => (
+        <span className="text-xs text-slate-400">
+          {fmtDate(new Date(row.updatedAt).toISOString())}
+        </span>
+      ),
     },
     {
       key: 'actions',
@@ -337,18 +357,39 @@ export default function ArchivePage() {
       width: 110,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
           {row.source === 'archive' && row.item ? (
             <>
               {row.docType === 'file' && (
-                <Button variant="ghost" size="icon-sm" title="下载原件" aria-label="下载原件" onClick={() => void handleDownload(row.item!)}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="下载原件"
+                  aria-label="下载原件"
+                  onClick={() => void handleDownload(row.item!)}
+                >
                   <Download className="h-3.5 w-3.5" />
                 </Button>
               )}
-              <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row.item!)}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="编辑"
+                aria-label="编辑"
+                onClick={() => openEdit(row.item!)}
+              >
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
-              <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row.item!)}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="删除"
+                aria-label="删除"
+                onClick={() => setDeleting(row.item!)}
+              >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </>
@@ -370,33 +411,18 @@ export default function ArchivePage() {
 
   return (
     <div>
-      <PageHeader
-        title="归档库"
-        description="统一归档项目文件原件与文档链接；自动汇总各项目「项目资料」中登记的文档链接，原件保存在本地并随加密数据同步"
-        actions={
-          <>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(event) => void handleUpload(event.target.files)}
-            />
-            <Button variant="secondary" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" />
-              {uploading ? '上传中…' : '上传文件'}
-            </Button>
-            <Button variant="primary" onClick={openCreateLink}>
-              <Plus className="h-3.5 w-3.5" />
-              登记链接
-            </Button>
-          </>
-        }
-      />
-
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <SearchInput value={search} onChange={setSearch} placeholder="搜索资料名称、标签、备注…" className="w-full sm:w-60" />
-        <Select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} className="w-36">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="搜索资料名称、标签、备注…"
+          className="w-full sm:w-60"
+        />
+        <Select
+          value={projectFilter}
+          onChange={(event) => setProjectFilter(event.target.value)}
+          className="w-36"
+        >
           <option value="all">全部项目</option>
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
@@ -413,7 +439,11 @@ export default function ArchivePage() {
           <option value="file">文件</option>
           <option value="link">链接</option>
         </Select>
-        <Select value={tagFilter} onChange={(event) => setTagFilter(event.target.value)} className="w-32">
+        <Select
+          value={tagFilter}
+          onChange={(event) => setTagFilter(event.target.value)}
+          className="w-32"
+        >
           <option value="all">全部标签</option>
           {allTags.map((tag) => (
             <option key={tag} value={tag}>
@@ -422,6 +452,25 @@ export default function ArchivePage() {
           ))}
         </Select>
         <span className="ml-auto text-xs text-slate-400">共 {filtered.length} 条资料</span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(event) => void handleUpload(event.target.files)}
+        />
+        <Button
+          variant="secondary"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload className="h-3.5 w-3.5" />
+          {uploading ? '上传中…' : '上传文件'}
+        </Button>
+        <Button variant="primary" onClick={openCreateLink}>
+          <Plus className="h-3.5 w-3.5" />
+          登记链接
+        </Button>
       </div>
 
       <DataTable
@@ -480,7 +529,10 @@ export default function ArchivePage() {
               />
             </Field>
             <Field label="所属项目">
-              <Select value={form.projectId} onChange={(event) => setForm({ ...form, projectId: event.target.value })}>
+              <Select
+                value={form.projectId}
+                onChange={(event) => setForm({ ...form, projectId: event.target.value })}
+              >
                 <option value="">不关联项目</option>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
@@ -512,7 +564,11 @@ export default function ArchivePage() {
             </Field>
           </div>
           <Field label="备注">
-            <Textarea rows={2} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />
+            <Textarea
+              rows={2}
+              value={form.note}
+              onChange={(event) => setForm({ ...form, note: event.target.value })}
+            />
           </Field>
         </div>
       </Modal>

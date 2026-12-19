@@ -14,8 +14,8 @@ FocusPM 是一款为**个人项目经理**打造的开源项目管理工作台�
   - 进度管理：里程碑计划 / 项目计划 / 开发计划三份清单，每份均支持思维导图 / 甘特图 / 表格三视图；思维导图交互与范围管理一致（根节点显示「项目名 · 计划名」）；甘特图支持日 / 周 / 月缩放、拖拽改期、拖动进度、依赖连线与今日线；子项进度自动汇总到父项。
   - 交付物清单：名称、所属阶段、验收标准、计划 / 实际交付日期、状态与关联资料。
   - 项目资料：账号密码（掩码显示、可复制）、文档链接（自动汇总到归档库）、备注。
-- **人员管理** — 全局人员库：人员归属在各项目中登记后自动去重汇总；全局信息修改回写所有项目，删除人员级联移除项目引用。所有人员选择框支持模糊搜索（姓名 / 单位 / 岗位 / 电话 / 邮箱，以及姓名拼音全拼与首字母，词库按需加载），无匹配时可直接新建并预填关键词。
-- **资料管理** — 归档库：上传文件原件（本地 IndexedDB 保存并随加密数据同步）、登记外部链接，并自动汇总各项目资料的文档链接；模板库：文本模板，可在会议纪要和项目复盘中一键套用。
+- **资源中心 / 客户中心** — 两个独立档案库：资源中心只维护团队成员，客户中心只维护客户及相关方；都可直接新增、编辑、删除、搜索，并统计该档案在项目中的全部引用。团队管理只从资源中心选人，相关方管理只从客户中心选人；范围 / 进度 / 风险 / 问题负责人及会议参会人 / 行动项负责人可同时从两边选并标明来源。所有选择框支持模糊搜索（姓名 / 单位 / 岗位 / 电话 / 邮箱，以及姓名拼音全拼与首字母，词库按需加载），搜不到时可选择「新建到资源中心」或「新建到客户中心」并预填关键词。删除档案会同步清理所有项目引用。
+- **资料中心** — 独立一级入口，页内切换归档库与模板库：归档库可上传文件原件（本地 IndexedDB 保存并随加密数据同步）、登记外部链接，并自动汇总各项目资料的文档链接；模板库提供文本模板，可在会议纪要和项目复盘中一键套用。
 - **AI 助手** — 右侧推拉式侧边栏（桌面上可拖拽调宽）：
   - 通过对话读取、汇总系统信息，也可让 AI 新增 / 修改 / 删除任意模块数据。
   - **草稿确认制**：AI 的写操作先生成「变更预览卡片」，可勾选条目、编辑字段，确认后写入并记录操作日志，支持一键撤销。
@@ -63,10 +63,10 @@ pnpm build        # 类型检查 + 生产构建
 
 ### 环境变量（仅部署时可选）
 
-| 变量 | 说明 | 默认值 |
-| --- | --- | --- |
-| `ALLOWED_AI_HOSTS` | 允许代理的 AI 模型域名白名单（逗号分隔） | `api.deepseek.com, ark.cn-beijing.volces.com, dashscope.aliyuncs.com, api.moonshot.cn, api.openai.com, openrouter.ai` |
-| `ALLOWED_DAV_HOSTS` | 允许代理的 WebDAV 域名白名单（逗号分隔） | `dav.jianguoyun.com` |
+| 变量                | 说明                                     | 默认值                                                                                                                |
+| ------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `ALLOWED_AI_HOSTS`  | 允许代理的 AI 模型域名白名单（逗号分隔） | `api.deepseek.com, ark.cn-beijing.volces.com, dashscope.aliyuncs.com, api.moonshot.cn, api.openai.com, openrouter.ai` |
+| `ALLOWED_DAV_HOSTS` | 允许代理的 WebDAV 域名白名单（逗号分隔） | `dav.jianguoyun.com`                                                                                                  |
 
 ## 部署（无需自购服务器）
 
@@ -164,7 +164,7 @@ FocusPM/
 
 ## English
 
-FocusPM is an open-source, local-first project management workbench for individual project managers, delivered as a Web / PWA app. It brings a personal dashboard, per-project workspace (scope, schedule with mind map / Gantt / table views, team, stakeholders, meetings, risks, issues, deliverables, resources, retrospective), a global people directory and archive / template libraries into one lightweight tool.
+FocusPM is an open-source, local-first project management workbench for individual project managers, delivered as a Web / PWA app. It brings a personal dashboard, per-project workspace (scope, schedule with mind map / Gantt / table views, team, stakeholders, meetings, risks, issues, deliverables, resources, retrospective), independent resource and customer directories, and archive / template libraries into one lightweight tool.
 
 Data lives in the browser (IndexedDB) by default, and can be synced across devices through any WebDAV server (Jianguoyun is supported out of the box) with full end-to-end encryption. An AI assistant sidebar can read and summarize your workspace, and turn uploaded documents into reviewable change sets that you can confirm, edit or undo. A small Cloudflare Pages Functions proxy forwards requests to OpenAI-compatible model APIs and WebDAV providers.
 

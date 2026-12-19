@@ -1,13 +1,7 @@
-import {
-  useMemo,
-  useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { CalendarClock,
-  Pencil,
-  Plus,
-  Trash2,
-  Users } from 'lucide-react'
+import { CalendarClock, Pencil, Plus, Trash2, X } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -21,9 +15,11 @@ import {
   Textarea,
 } from '@/components/ui'
 import { DataTable, type Column } from '@/components/DataTable'
-import { useLiveRecords } from '@/db/hooks'
+import { PersonSelect } from '@/components/PersonSelect'
+import { useLiveRecords, usePersonDirectory } from '@/db/hooks'
 import { createRecord, deleteRecord, updateRecord } from '@/db/repo'
 import { ACTION_STATUS_OPTIONS } from '@/lib/constants'
+import { PERSON_SOURCE_SHORT_LABELS } from '@/lib/personRefs'
 import { fmtDateTime, uid } from '@/lib/utils'
 import type { ActionStatus, Meeting, MeetingActionItem } from '@/types/models'
 
@@ -52,14 +48,23 @@ function defaultMeetingDate(): string {
 export default function MeetingsPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const meetings = useLiveRecords('meetings', projectId)
-  const people = useLiveRecords('people')
+  const people = usePersonDirectory()
   const templates = useLiveRecords('templates')
   const meetingTemplates = templates.filter((template) => template.category === 'meeting')
   const personMap = useMemo(() => new Map(people.map((person) => [person.id, person])), [people])
-  const sortedPeople = useMemo(
-    () => [...people].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')),
-    [people],
-  )
+
+  const addAttendee = (personId: string | null) => {
+    if (!personId) return
+    if (form.attendeeIds.includes(personId)) {
+      toast.info('该参会人已在列表中')
+      return
+    }
+    setForm((prev) => ({ ...prev, attendeeIds: [...prev.attendeeIds, personId] }))
+  }
+
+  const removeAttendee = (personId: string) => {
+    setForm((prev) => ({ ...prev, attendeeIds: prev.attendeeIds.filter((id) => id !== personId) }))
+  }
 
   const [search, setSearch] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -72,7 +77,9 @@ export default function MeetingsPage() {
     const keyword = search.trim().toLowerCase()
     const rows = !keyword
       ? meetings
-      : meetings.filter((meeting) => `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword))
+      : meetings.filter((meeting) =>
+          `${meeting.title} ${meeting.minutes}`.toLowerCase().includes(keyword),
+        )
     return [...rows].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
   }, [meetings, search])
 
@@ -143,7 +150,9 @@ export default function MeetingsPage() {
       header: '会议主题',
       width: 'minmax(160px,1.4fr)',
       sortValue: (row) => row.title,
-      render: (row) => <span className="font-medium text-slate-800 dark:text-slate-100">{row.title}</span>,
+      render: (row) => (
+        <span className="font-medium text-slate-800 dark:text-slate-100">{row.title}</span>
+      ),
     },
     {
       key: 'date',
@@ -188,11 +197,26 @@ export default function MeetingsPage() {
       width: 84,
       align: 'right',
       render: (row) => (
-        <div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="icon-sm" title="编辑" aria-label="编辑" onClick={() => openEdit(row)}>
+        <div
+          className="flex items-center justify-end gap-0.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="编辑"
+            aria-label="编辑"
+            onClick={() => openEdit(row)}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="删除" aria-label="删除" onClick={() => setDeleting(row)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title="删除"
+            aria-label="删除"
+            onClick={() => setDeleting(row)}
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -205,10 +229,17 @@ export default function MeetingsPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-slate-800 dark:text-slate-100">会议管理</h2>
-          <p className="mt-0.5 text-xs text-slate-400">只记录「会议主题、会议纪要、待办事项、跟进状态」；未完成的待办会自动进入工作台</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            只记录「会议主题、会议纪要、待办事项、跟进状态」；未完成的待办会自动进入工作台
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <SearchInput value={search} onChange={setSearch} placeholder="搜索会议…" className="w-48" />
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索会议…"
+            className="w-48"
+          />
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-3.5 w-3.5" />
             记录会议
@@ -272,42 +303,54 @@ export default function MeetingsPage() {
           </div>
 
           <Field label="参会人（可选）">
-            {sortedPeople.length === 0 ? (
-              <p className="text-xs text-slate-400">人员库为空，可在「人员管理」或团队/相关方中添加人员。</p>
-            ) : (
-              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto rounded-md border border-slate-200 p-2 dark:border-slate-700">
-                {sortedPeople.map((person) => {
-                  const checked = form.attendeeIds.includes(person.id)
-                  return (
-                    <button
-                      key={person.id}
-                      type="button"
-                      onClick={() =>
-                        setForm((prev) => ({
-                          ...prev,
-                          attendeeIds: checked
-                            ? prev.attendeeIds.filter((id) => id !== person.id)
-                            : [...prev.attendeeIds, person.id],
-                        }))
-                      }
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                        checked
-                          ? 'border-blue-400 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                          : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <Users className="h-3 w-3" />
-                      {person.name}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+            <div className="space-y-2">
+              <PersonSelect
+                value={null}
+                onChange={addAttendee}
+                source="both"
+                allowCreate
+                placeholder="搜索资源中心 / 客户中心并添加参会人"
+              />
+              {form.attendeeIds.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 rounded-md border border-slate-200 p-2 dark:border-slate-700">
+                  {form.attendeeIds.map((id) => {
+                    const person = personMap.get(id)
+                    if (!person) return null
+                    return (
+                      <span
+                        key={id}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <span>{person.name}</span>
+                        <span className="text-[10px] text-slate-400">
+                          {PERSON_SOURCE_SHORT_LABELS[person.source]}
+                        </span>
+                        <button
+                          type="button"
+                          title="移除参会人"
+                          aria-label={`移除参会人 ${person.name}`}
+                          onClick={() => removeAttendee(id)}
+                          className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  未选择参会人；可搜索资源中心 / 客户中心，或直接新建档案。
+                </p>
+              )}
+            </div>
           </Field>
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">会议纪要</span>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                会议纪要
+              </span>
               {meetingTemplates.length > 0 && (
                 <Select
                   value={templateId}
@@ -345,7 +388,14 @@ export default function MeetingsPage() {
                     ...prev,
                     actionItems: [
                       ...prev.actionItems,
-                      { id: uid(), content: '', ownerId: null, dueDate: '', status: 'todo', note: '' },
+                      {
+                        id: uid(),
+                        content: '',
+                        ownerId: null,
+                        dueDate: '',
+                        status: 'todo',
+                        note: '',
+                      },
                     ],
                   }))
                 }
@@ -388,19 +438,14 @@ export default function MeetingsPage() {
                       </Button>
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <Select
-                        value={item.ownerId ?? ''}
-                        onChange={(event) => updateAction(index, { ownerId: event.target.value || null })}
-                        className="h-7 text-xs"
-                        title="负责人"
-                      >
-                        <option value="">负责人</option>
-                        {sortedPeople.map((person) => (
-                          <option key={person.id} value={person.id}>
-                            {person.name}
-                          </option>
-                        ))}
-                      </Select>
+                      <PersonSelect
+                        value={item.ownerId}
+                        onChange={(ownerId) => updateAction(index, { ownerId })}
+                        source="both"
+                        allowCreate
+                        placeholder="负责人"
+                        className="min-w-0"
+                      />
                       <Input
                         type="date"
                         value={item.dueDate}
@@ -410,7 +455,9 @@ export default function MeetingsPage() {
                       />
                       <Select
                         value={item.status}
-                        onChange={(event) => updateAction(index, { status: event.target.value as ActionStatus })}
+                        onChange={(event) =>
+                          updateAction(index, { status: event.target.value as ActionStatus })
+                        }
                         className="h-7 text-xs"
                         title="跟进状态"
                       >
